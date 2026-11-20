@@ -1,0 +1,511 @@
+import type {
+  CalendarEvent,
+  ContactItem,
+  InstalledApp,
+  PhotoItem,
+  ReminderItem,
+  TvInputItem,
+  TvStatus,
+  UserProfile,
+} from '../types';
+import { extractExifGps, parseGpsString, reverseGeocode } from '../utils/exifGps';
+
+export interface FullTvState {
+  status: TvStatus;
+  profiles: UserProfile[];
+  photos: PhotoItem[];
+  apps: InstalledApp[];
+  inputs: TvInputItem[];
+  events: CalendarEvent[];
+  reminders: ReminderItem[];
+  contacts: ContactItem[];
+  isDemoMode: boolean;
+}
+
+const DEMO_STATE: FullTvState = {
+  isDemoMode: true,
+  status: {
+    deviceName: 'Living Room TV',
+    tvModel: 'SONY KD-55X9500H',
+    ipAddress: '192.168.53.225',
+    serverPort: 8080,
+    activeProfileId: 'default-primary',
+    screensaverActive: false,
+    sleepTimerMinutes: 0,
+    weatherSummary: 'Mostly Clear',
+    weatherTemp: '29°C',
+    onboardingCompleted: true,
+    onboardingStep: 0,
+    appVersion: '1.0.0',
+  },
+  profiles: [
+    {
+      id: 'default-primary',
+      name: 'John',
+      tvTitle: 'ACE TV',
+      avatarEmoji: 'person',
+      accentColor: '#38BDF8',
+      layoutStyle: 'CLASSIC_RIGHT',
+      themePreset: 'LIQUID_GLASS_DARK',
+      use24HourClock: false,
+      show7DayForecast: true,
+      showAgendaWidget: true,
+      showInputsBar: true,
+      temperatureUnit: 'C',
+      weatherCity: 'Singapore',
+      weatherLat: 1.3521,
+      weatherLon: 103.8198,
+      wallpaperPhotoId: 'builtin-atacama',
+      screensaverTimeoutMinutes: 5,
+      screensaverIntervalSeconds: 20,
+      screensaverKenBurns: true,
+      screensaverShowClock: true,
+      pinnedAppPackages: [
+        'com.google.android.youtube.tv',
+        'com.netflix.ninja',
+        'com.amazon.amazonvideo.livingroom',
+        'com.apple.atve.androidtv.appletv',
+        'com.disney.disneyplus',
+      ],
+      appleCloud: {
+        enabled: false,
+        appleId: '',
+        appSpecificPassword: '',
+        webcalUrl: '',
+        syncCalendar: true,
+        syncReminders: true,
+        syncContacts: true,
+        lastSyncStatus: 'Not configured yet',
+      },
+    },
+    {
+      id: 'profile-guest',
+      name: 'Family & Guests',
+      tvTitle: 'Living Room',
+      avatarEmoji: 'home',
+      accentColor: '#A78BFA',
+      layoutStyle: 'LOCKSCREEN_LEFT',
+      themePreset: 'OCEAN_MIST',
+      use24HourClock: true,
+      show7DayForecast: false,
+      showAgendaWidget: false,
+      showInputsBar: true,
+      temperatureUnit: 'C',
+      weatherCity: 'Singapore',
+      weatherLat: 1.3521,
+      weatherLon: 103.8198,
+      wallpaperPhotoId: 'builtin-twilight',
+      screensaverTimeoutMinutes: 3,
+      screensaverIntervalSeconds: 15,
+      screensaverKenBurns: true,
+      screensaverShowClock: true,
+      pinnedAppPackages: [
+        'com.google.android.youtube.tv',
+        'com.netflix.ninja',
+        'com.spotify.tv.android',
+      ],
+      appleCloud: {
+        enabled: false,
+        appleId: '',
+        appSpecificPassword: '',
+        webcalUrl: '',
+        syncCalendar: false,
+        syncReminders: false,
+        syncContacts: false,
+      },
+    },
+  ],
+  photos: [
+    {
+      id: 'builtin-atacama',
+      filename: 'atacama.jpg',
+      caption: 'Valle de la Luna',
+      location: 'Atacama Desert, Chile',
+      profileId: '',
+      includeInScreensaver: true,
+      uploadedAt: 'Built-in',
+      url: 'https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?w=1920&q=80',
+    },
+    {
+      id: 'builtin-twilight',
+      filename: 'twilight.jpg',
+      caption: 'Alpine Twilight Lake',
+      location: 'Queenstown, New Zealand',
+      profileId: '',
+      includeInScreensaver: true,
+      uploadedAt: 'Built-in',
+      url: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1920&q=80',
+    },
+  ],
+  apps: [
+    { packageName: 'com.google.android.youtube.tv', label: 'YouTube', isTvApp: true, iconUrl: '' },
+    { packageName: 'com.netflix.ninja', label: 'Netflix', isTvApp: true, iconUrl: '' },
+    { packageName: 'com.amazon.amazonvideo.livingroom', label: 'Prime Video', isTvApp: true, iconUrl: '' },
+    { packageName: 'com.apple.atve.androidtv.appletv', label: 'Apple TV+', isTvApp: true, iconUrl: '' },
+    { packageName: 'com.disney.disneyplus', label: 'Disney+', isTvApp: true, iconUrl: '' },
+    { packageName: 'com.spotify.tv.android', label: 'Spotify', isTvApp: true, iconUrl: '' },
+    { packageName: 'org.videolan.vlc', label: 'VLC', isTvApp: true, iconUrl: '' },
+  ],
+  inputs: [
+    { id: 'hdmi1', label: 'HDMI 1', customLabel: 'PlayStation 5', type: 'HDMI', connected: true },
+    { id: 'hdmi2', label: 'HDMI 2', customLabel: 'Mac Studio', type: 'HDMI', connected: true },
+    { id: 'hdmi3', label: 'HDMI 3 (eARC)', customLabel: 'Sony HT-A9', type: 'HDMI', connected: true },
+    { id: 'hdmi4', label: 'HDMI 4', customLabel: 'Nintendo Switch', type: 'HDMI', connected: false },
+  ],
+  events: [
+    {
+      id: 'demo-ev-1',
+      title: 'Family Dinner',
+      startTime: '19:30',
+      endTime: '21:00',
+      location: 'Home',
+      isAllDay: false,
+      calendarName: 'Personal',
+      source: 'local',
+    },
+    {
+      id: 'demo-ev-2',
+      title: 'Movie Night — Dune: Part Two',
+      startTime: '21:15',
+      endTime: '23:45',
+      location: 'Living Room',
+      isAllDay: false,
+      calendarName: 'Home',
+      source: 'local',
+    },
+  ],
+  reminders: [
+    {
+      id: 'demo-rem-1',
+      title: 'Upload family vacation photos to TV screensaver',
+      dueDate: 'Today',
+      completed: false,
+      listName: 'Home',
+      priority: 1,
+      source: 'local',
+    },
+    {
+      id: 'demo-rem-2',
+      title: 'Connect iCloud Calendar & Contacts',
+      dueDate: 'Today',
+      completed: false,
+      listName: 'ACE TV',
+      priority: 2,
+      source: 'local',
+    },
+  ],
+  contacts: [
+    {
+      id: 'demo-c-1',
+      fullName: 'John Doe',
+      nickname: 'John',
+      email: 'john@icloud.com',
+      phone: '',
+      birthday: 'Nov 20',
+      source: 'local',
+    },
+  ],
+};
+
+let demoStore: FullTvState = structuredClone(DEMO_STATE);
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(init?.headers || {}),
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  }
+  return res.json();
+}
+
+export const tvApi = {
+  async getState(): Promise<FullTvState> {
+    try {
+      const data = await apiFetch<Omit<FullTvState, 'isDemoMode'>>('/api/state');
+      return { ...data, isDemoMode: false };
+    } catch {
+      return structuredClone(demoStore);
+    }
+  },
+
+  async saveProfile(profile: UserProfile, isDemo: boolean): Promise<UserProfile> {
+    if (isDemo) {
+      const idx = demoStore.profiles.findIndex((p) => p.id === profile.id);
+      if (idx >= 0) demoStore.profiles[idx] = profile;
+      else demoStore.profiles.push(profile);
+      return profile;
+    }
+    return apiFetch('/api/profiles', { method: 'POST', body: JSON.stringify(profile) });
+  },
+
+  async deleteProfile(id: string, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      demoStore.profiles = demoStore.profiles.filter((p) => p.id !== id);
+      if (demoStore.status.activeProfileId === id && demoStore.profiles[0]) {
+        demoStore.status.activeProfileId = demoStore.profiles[0].id;
+      }
+      return;
+    }
+    await apiFetch(`/api/profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async setActiveProfile(id: string, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      demoStore.status.activeProfileId = id;
+      return;
+    }
+    await apiFetch('/api/profiles/active', { method: 'POST', body: JSON.stringify({ profileId: id }) });
+  },
+
+  async uploadProfileAvatar(profileId: string, file: File, isDemo: boolean): Promise<string> {
+    // Center-crop to a crisp 512x512 square JPEG so selfies frame cleanly & upload fast
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        try {
+          const size = 320;
+          const canvas = document.createElement('canvas');
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext('2d')!;
+          const side = Math.min(img.width, img.height);
+          const sx = (img.width - side) / 2;
+          const sy = (img.height - side) / 2;
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          URL.revokeObjectURL(objUrl);
+          resolve(dataUrl.split(',')[1]);
+        } catch (err) {
+          URL.revokeObjectURL(objUrl);
+          reject(err);
+        }
+      };
+      img.onerror = (e) => {
+        URL.revokeObjectURL(objUrl);
+        reject(e);
+      };
+      img.src = objUrl;
+    });
+
+    if (isDemo) {
+      const url = `data:image/jpeg;base64,${base64}`;
+      const p = demoStore.profiles.find((x) => x.id === profileId);
+      if (p) p.avatarPhotoUrl = url;
+      return url;
+    }
+
+    const res = await apiFetch<{ ok: boolean; avatarPhotoUrl: string }>(
+      `/api/profiles/${encodeURIComponent(profileId)}/avatar`,
+      { method: 'POST', body: JSON.stringify({ dataBase64: base64 }) }
+    );
+    return res.avatarPhotoUrl;
+  },
+
+  async uploadPhoto(
+    file: File,
+    meta: {
+      caption: string;
+      location: string;
+      folder: string;
+      uploadedBy: string;
+      profileId: string;
+      includeInScreensaver: boolean;
+    },
+    isDemo: boolean
+  ): Promise<PhotoItem> {
+    // 1) Resolve location: if user typed GPS coords OR photo has EXIF GPS, reverse-geocode into real place name
+    let resolvedLocation = meta.location.trim();
+    const typedGps = parseGpsString(resolvedLocation);
+    if (typedGps) {
+      const place = await reverseGeocode(typedGps.lat, typedGps.lon);
+      if (place) resolvedLocation = place;
+    } else if (!resolvedLocation) {
+      const exifGps = await extractExifGps(file);
+      if (exifGps) {
+        const place = await reverseGeocode(exifGps.lat, exifGps.lon);
+        if (place) resolvedLocation = place;
+      }
+    }
+
+    // 2) Resize large phone photos cleanly to max 1920px JPEG (~250KB) for fast, reliable TV upload
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const img = new Image();
+      const objUrl = URL.createObjectURL(file);
+      img.onload = () => {
+        try {
+          const maxW = 1920;
+          const maxH = 1080;
+          const scale = Math.min(1, maxW / img.width, maxH / img.height);
+          const w = Math.max(1, Math.round(img.width * scale));
+          const h = Math.max(1, Math.round(img.height * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d')!;
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+          URL.revokeObjectURL(objUrl);
+          resolve(dataUrl.split(',')[1]);
+        } catch (err) {
+          URL.revokeObjectURL(objUrl);
+          reject(err);
+        }
+      };
+      img.onerror = (e) => {
+        URL.revokeObjectURL(objUrl);
+        reject(e);
+      };
+      img.src = objUrl;
+    });
+
+    if (isDemo) {
+      const item: PhotoItem = {
+        id: `photo-${Date.now()}`,
+        filename: file.name,
+        caption: meta.caption.trim(),
+        location: resolvedLocation,
+        folder: meta.folder.trim() || 'Shared',
+        uploadedBy: meta.uploadedBy || 'You',
+        profileId: meta.profileId,
+        includeInScreensaver: meta.includeInScreensaver,
+        uploadedAt: new Date().toLocaleDateString(),
+        url: `data:image/jpeg;base64,${base64}`,
+      };
+      demoStore.photos.unshift(item);
+      return item;
+    }
+
+    return apiFetch('/api/photos/upload', {
+      method: 'POST',
+      body: JSON.stringify({
+        filename: file.name.replace(/\.[^.]+$/, '') + '.jpg',
+        mimeType: 'image/jpeg',
+        dataBase64: base64,
+        ...meta,
+        location: resolvedLocation,
+      }),
+    });
+  },
+
+  async updatePhoto(photo: PhotoItem, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      const idx = demoStore.photos.findIndex((p) => p.id === photo.id);
+      if (idx >= 0) demoStore.photos[idx] = photo;
+      return;
+    }
+    await apiFetch(`/api/photos/${encodeURIComponent(photo.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(photo),
+    });
+  },
+
+  async deletePhoto(id: string, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      demoStore.photos = demoStore.photos.filter((p) => p.id !== id);
+      return;
+    }
+    await apiFetch(`/api/photos/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async syncAppleCloud(profileId: string, isDemo: boolean): Promise<{ ok: boolean; message: string }> {
+    if (isDemo) {
+      return { ok: true, message: 'Demo mode: Connect to your Sony TV to perform live iCloud CalDAV/CardDAV sync.' };
+    }
+    return apiFetch('/api/apple/sync', { method: 'POST', body: JSON.stringify({ profileId }) });
+  },
+
+  async addLocalReminder(title: string, dueDate: string, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      demoStore.reminders.unshift({
+        id: `rem-${Date.now()}`,
+        title,
+        dueDate: dueDate || 'Today',
+        completed: false,
+        listName: 'ACE TV',
+        priority: 1,
+        source: 'local',
+      });
+      return;
+    }
+    await apiFetch('/api/reminders', { method: 'POST', body: JSON.stringify({ title, dueDate }) });
+  },
+
+  async toggleReminder(id: string, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      const r = demoStore.reminders.find((x) => x.id === id);
+      if (r) r.completed = !r.completed;
+      return;
+    }
+    await apiFetch(`/api/reminders/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
+  },
+
+  async launchApp(packageName: string, isDemo: boolean): Promise<void> {
+    if (isDemo) return;
+    await apiFetch('/api/apps/launch', { method: 'POST', body: JSON.stringify({ packageName }) });
+  },
+
+  async switchInput(inputId: string, isDemo: boolean): Promise<void> {
+    if (isDemo) return;
+    await apiFetch('/api/inputs/switch', { method: 'POST', body: JSON.stringify({ inputId }) });
+  },
+
+  async renameInput(inputId: string, customLabel: string, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      const item = demoStore.inputs.find((i) => i.id === inputId);
+      if (item) item.customLabel = customLabel;
+      return;
+    }
+    await apiFetch('/api/inputs/rename', { method: 'POST', body: JSON.stringify({ inputId, customLabel }) });
+  },
+
+  async updateOnboarding(
+    payload: { step?: number; completed?: boolean },
+    isDemo: boolean
+  ): Promise<void> {
+    if (isDemo) {
+      if (payload.step !== undefined) demoStore.status.onboardingStep = payload.step;
+      if (payload.completed !== undefined) demoStore.status.onboardingCompleted = payload.completed;
+      return;
+    }
+    await apiFetch('/api/onboarding', { method: 'POST', body: JSON.stringify(payload) });
+  },
+
+  async resetAll(isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      demoStore = structuredClone(DEMO_STATE);
+      demoStore.status.onboardingCompleted = false;
+      return;
+    }
+    await apiFetch('/api/reset', { method: 'POST', body: '{}' });
+  },
+
+  async sendRemoteCommand(command: string, value?: string | number, isDemo?: boolean): Promise<void> {
+    if (isDemo) {
+      if (command === 'SCREENSAVER_START') demoStore.status.screensaverActive = true;
+      if (command === 'SCREENSAVER_STOP') demoStore.status.screensaverActive = false;
+      if (command === 'SLEEP_TIMER' && typeof value === 'number') demoStore.status.sleepTimerMinutes = value;
+      return;
+    }
+    await apiFetch('/api/remote', { method: 'POST', body: JSON.stringify({ command, value }) });
+  },
+
+  async searchCity(query: string): Promise<Array<{ name: string; country: string; latitude: number; longitude: number }>> {
+    if (!query.trim()) return [];
+    const res = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=5&language=en&format=json`
+    );
+    const data = await res.json();
+    return (data.results || []).map((r: any) => ({
+      name: r.admin1 ? `${r.name}, ${r.admin1}` : r.name,
+      country: r.country || '',
+      latitude: r.latitude,
+      longitude: r.longitude,
+    }));
+  },
+};

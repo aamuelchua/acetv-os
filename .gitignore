@@ -1,0 +1,14 @@
+# Node / Web Frontend
+web-frontend/node_modules/
+web-frontend/dist/
+
+# Android / Gradle
+acetv-os/.gradle/
+acetv-os/build/
+acetv-os/app/build/
+acetv-os/local.properties
+*.iml
+.idea/
+.DS_Store
+
+deploy-tv.sh

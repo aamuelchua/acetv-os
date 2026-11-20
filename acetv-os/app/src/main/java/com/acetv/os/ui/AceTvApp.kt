@@ -1,0 +1,543 @@
+package com.acetv.os.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.acetv.os.data.*
+import com.acetv.os.model.*
+import com.acetv.os.ui.components.*
+import com.acetv.os.ui.theme.paletteFor
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+enum class ActiveOverlay {
+    NONE,
+    INPUTS,
+    CONTROL_CENTER,
+    SETTINGS,
+    ALL_APPS
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+fun AceTvApp(
+    repo: ProfileRepository,
+    weatherService: WeatherService,
+    appleCloudService: AppleCloudService,
+    systemService: TvSystemService,
+    companionUrl: String,
+    screensaverActive: Boolean,
+    sleepTimerMinutes: Int,
+    activeOverlay: ActiveOverlay,
+    onSetScreensaver: (Boolean) -> Unit,
+    onSetOverlay: (ActiveOverlay) -> Unit,
+    onCycleSleepTimer: () -> Unit,
+    onWeatherUpdated: (WeatherData) -> Unit
+) {
+    val store by repo.store.collectAsState()
+    val activeProfile = remember(store) { repo.activeProfile() }
+    val allPhotos = remember(store) { repo.allPhotos() }
+    val palette = remember(activeProfile.themePreset, activeProfile.accentColor) {
+        paletteFor(activeProfile.themePreset, activeProfile.accentColor)
+    }
+
+    val scope = rememberCoroutineScope()
+    val drawerListState = rememberLazyListState()
+    var allAppsOpen by remember { mutableStateOf(false) }
+
+    val firstFavFocus = remember { FocusRequester() }
+    val firstDrawerAppFocus = remember { FocusRequester() }
+
+    var weather by remember {
+        mutableStateOf(WeatherData(city = activeProfile.weatherCity, unit = activeProfile.temperatureUnit))
+    }
+    val installedApps = remember { systemService.getInstalledApps() }
+    val tvInputs = remember(store.customInputLabels) { systemService.getTvInputs(store.customInputLabels) }
+
+    // Guarantee crisp focus when switching between Home Favourites and All Apps Drawer or closing overlays
+    LaunchedEffect(activeOverlay, screensaverActive, allAppsOpen, store.onboardingCompleted) {
+        if (store.onboardingCompleted && activeOverlay == ActiveOverlay.NONE && !screensaverActive) {
+            delay(110)
+            if (allAppsOpen) {
+                drawerListState.scrollToItem(0)
+                runCatching { firstDrawerAppFocus.requestFocus() }
+            } else {
+                runCatching { firstFavFocus.requestFocus() }
+            }
+        }
+    }
+
+    // Fetch live Open-Meteo weather whenever profile location/unit changes + every 20 min
+    LaunchedEffect(activeProfile.weatherLat, activeProfile.weatherLon, activeProfile.temperatureUnit, activeProfile.weatherCity) {
+        while (true) {
+            val fetched = weatherService.fetchWeather(
+                lat = activeProfile.weatherLat,
+                lon = activeProfile.weatherLon,
+                city = activeProfile.weatherCity,
+                unit = activeProfile.temperatureUnit
+            )
+            weather = fetched
+            onWeatherUpdated(fetched)
+            delay(20 * 60 * 1000L)
+        }
+    }
+
+    // Auto-refresh upcoming Apple Calendar events every 30 min when configured
+    LaunchedEffect(activeProfile.id, activeProfile.appleCloud.webcalUrl, activeProfile.appleCloud.appleId) {
+        val cfg = activeProfile.appleCloud
+        if (cfg.webcalUrl.isNotBlank() || (cfg.appleId.isNotBlank() && cfg.appSpecificPassword.isNotBlank())) {
+            while (true) {
+                runCatching {
+                    val bundle = appleCloudService.sync(cfg)
+                    repo.updateAppleSyncResults(
+                        profileId = activeProfile.id,
+                        events = bundle.events,
+                        reminders = bundle.reminders,
+                        contacts = bundle.contacts,
+                        status = bundle.statusMessage
+                    )
+                }
+                delay(30 * 60 * 1000L)
+            }
+        }
+    }
+
+    val favouriteSet = remember(activeProfile.pinnedAppPackages) {
+        activeProfile.pinnedAppPackages.toSet()
+    }
+    val watchNextItems = remember(activeProfile.id, activeProfile.pinnedAppPackages) {
+        systemService.getWatchNextPrograms(favouriteSet)
+    }
+    val favouriteApps = remember(activeProfile.pinnedAppPackages, store.appLaunchCounts, installedApps) {
+        val byPkg = installedApps.associateBy { it.packageName }
+        val pinned = activeProfile.pinnedAppPackages.mapNotNull { byPkg[it] }
+        val frequent = installedApps
+            .filterNot { favouriteSet.contains(it.packageName) }
+            .sortedByDescending { store.appLaunchCounts[it.packageName] ?: 0 }
+        (pinned + frequent).take(6)
+    }
+
+    val allAppsRows = remember(installedApps, store.appLaunchCounts) {
+        installedApps
+            .sortedWith(
+                compareByDescending<InstalledApp> { favouriteSet.contains(it.packageName) }
+                    .thenByDescending { store.appLaunchCounts[it.packageName] ?: 0 }
+                    .thenBy { it.label.lowercase() }
+            )
+            .chunked(5)
+    }
+
+    val launchAndTrack: (String) -> Unit = { pkg ->
+        repo.recordAppLaunch(pkg)
+        systemService.launchApp(pkg)
+    }
+
+    val wallpaperPhoto = remember(activeProfile.wallpaperPhotoId, allPhotos) {
+        allPhotos.find { it.id == activeProfile.wallpaperPhotoId } ?: allPhotos.firstOrNull()
+    }
+    val wallpaperModel: Any? = wallpaperPhoto?.let { repo.photoFile(it.id) ?: it.url }
+    val context = LocalContext.current
+    var depthForeground by remember(wallpaperPhoto?.id, activeProfile.layoutStyle) {
+        mutableStateOf<android.graphics.Bitmap?>(null)
+    }
+    LaunchedEffect(wallpaperPhoto?.id, wallpaperModel, activeProfile.layoutStyle) {
+        depthForeground = if (
+            activeProfile.layoutStyle == LayoutStyle.DEPTH_CENTER &&
+            wallpaperPhoto != null &&
+            wallpaperModel != null
+        ) {
+            DepthForegroundExtractor.extractForeground(context, wallpaperPhoto.id, wallpaperModel)
+        } else {
+            null
+        }
+    }
+    val isOverlayOpen = activeOverlay != ActiveOverlay.NONE || !store.onboardingCompleted
+
+    Box(modifier = Modifier.fillMaxSize().background(palette.solidBackdrop)) {
+        // Wallpaper + Home Hero layer (disabled for focus when All Apps drawer or Side Panel opens)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = !allAppsOpen && !isOverlayOpen }
+                .then(if (isOverlayOpen || allAppsOpen) Modifier.blur(28.dp) else Modifier)
+        ) {
+            if (wallpaperPhoto != null && wallpaperModel != null) {
+                AsyncImage(
+                    model = wallpaperModel,
+                    contentDescription = wallpaperPhoto.caption,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(palette.scrimTop, Color(0x14060913), palette.scrimBottom)
+                            )
+                        )
+                )
+            } else {
+                // Contrasting solid backdrop when no images are present
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(palette.solidBackdrop)
+                )
+            }
+
+            // When DEPTH_CENTER is active, place the giant clock BEHIND the extracted wallpaper foreground!
+            if (activeProfile.layoutStyle == LayoutStyle.DEPTH_CENTER) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 48.dp, vertical = 34.dp)
+                ) {
+                    WeatherClockHeader(
+                        profile = activeProfile,
+                        repo = repo,
+                        weather = weather,
+                        events = store.localEvents,
+                        reminders = store.localReminders,
+                        contacts = store.localContacts,
+                        palette = palette,
+                        onOpenInputs = { onSetOverlay(ActiveOverlay.INPUTS) },
+                        onOpenControlCenter = { onSetOverlay(ActiveOverlay.CONTROL_CENTER) }
+                    )
+                }
+
+                // Real extracted wallpaper foreground layer overlapping the lower portion of the clock!
+                depthForeground?.let { fgBmp ->
+                    Image(
+                        bitmap = fgBmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            // Home Hero Viewport
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 48.dp, vertical = 34.dp),
+                verticalArrangement = if (activeProfile.layoutStyle == LayoutStyle.DEPTH_CENTER) {
+                    Arrangement.Bottom
+                } else {
+                    Arrangement.SpaceBetween
+                }
+            ) {
+                if (activeProfile.layoutStyle != LayoutStyle.DEPTH_CENTER) {
+                    WeatherClockHeader(
+                        profile = activeProfile,
+                        repo = repo,
+                        weather = weather,
+                        events = store.localEvents,
+                        reminders = store.localReminders,
+                        contacts = store.localContacts,
+                        palette = palette,
+                        onOpenInputs = { onSetOverlay(ActiveOverlay.INPUTS) },
+                        onOpenControlCenter = { onSetOverlay(ActiveOverlay.CONTROL_CENTER) }
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    ContinueWatchingRow(
+                        items = watchNextItems,
+                        onLaunchItem = { item ->
+                            repo.recordAppLaunch(item.packageName)
+                            systemService.launchWatchNext(item)
+                        }
+                    )
+
+                    FeaturedAppsRow(
+                        title = "Favourites",
+                        apps = favouriteApps,
+                        favouritePackages = favouriteSet,
+                        systemService = systemService,
+                        firstItemFocusRequester = firstFavFocus,
+                        onMoveDown = { allAppsOpen = true },
+                        onLaunchApp = launchAndTrack,
+                        onToggleFavourite = { repo.toggleFavoriteApp(it) }
+                    )
+
+                    val captionText = wallpaperPhoto?.let { wp ->
+                        listOfNotNull(
+                            wp.location.takeIf { it.isNotBlank() },
+                            wp.caption.takeIf { it.isNotBlank() && it != wp.location },
+                            wp.uploadedBy.takeIf { it.isNotBlank() && it != "ACE TV" }?.let { "Uploaded by $it" }
+                        ).joinToString(" · ")
+                    }.orEmpty()
+                    if (captionText.isNotBlank()) {
+                        Text(
+                            text = captionText,
+                            color = Color(0x99FFFFFF),
+                            fontSize = 14.sp
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Drawer: Snaps cleanly to the top when pressing DOWN from Favourites;
+        // pressing UP from row 0 snaps cleanly back to Home Favourites!
+        AnimatedVisibility(
+            visible = allAppsOpen,
+            enter = slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing)
+            ) + fadeIn(animationSpec = tween(200)),
+            exit = slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = tween(durationMillis = 230, easing = FastOutSlowInEasing)
+            ) + fadeOut(animationSpec = tween(180))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0xB8060913))
+                    .focusProperties { canFocus = !isOverlayOpen }
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown &&
+                            (ev.key == Key.Back || ev.key == Key.Escape)
+                        ) {
+                            allAppsOpen = false
+                            true
+                        } else false
+                    }
+                    .then(if (isOverlayOpen) Modifier.blur(28.dp) else Modifier)
+            ) {
+                LazyColumn(
+                    state = drawerListState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 36.dp, bottom = 110.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                ) {
+                    item(key = "drawer-header") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "All Apps",
+                                color = Color.White,
+                                fontSize = 28.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Press Up to return to Home",
+                                color = Color(0x88FFFFFF),
+                                fontSize = 16.sp
+                            )
+                        }
+                    }
+
+                    itemsIndexed(allAppsRows) { rowIndex, rowApps ->
+                        val isLastRow = rowIndex == allAppsRows.lastIndex
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = if (isLastRow) 40.dp else 0.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            rowApps.forEachIndexed { colIndex, app ->
+                                AppPosterCard(
+                                    app = app,
+                                    isFavourite = favouriteSet.contains(app.packageName),
+                                    systemService = systemService,
+                                    compact = true,
+                                    focusRequester = if (rowIndex == 0 && colIndex == 0) firstDrawerAppFocus else null,
+                                    onFocused = {
+                                        if (isLastRow) {
+                                            scope.launch {
+                                                delay(80)
+                                                drawerListState.animateScrollToItem(allAppsRows.size + 1)
+                                            }
+                                        }
+                                    },
+                                    onDpadUp = if (rowIndex == 0) {
+                                        { allAppsOpen = false }
+                                    } else null,
+                                    onClick = { launchAndTrack(app.packageName) },
+                                    onLongClick = { repo.toggleFavoriteApp(app.packageName) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat((5 - rowApps.size).coerceAtLeast(0)) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    item(key = "drawer-bottom-spacer") {
+                        Spacer(modifier = Modifier.height(64.dp))
+                    }
+                }
+            }
+        }
+
+        // 3) Side Panels & Overlays
+        when (activeOverlay) {
+            ActiveOverlay.INPUTS -> InputsOverlay(
+                inputs = tvInputs,
+                palette = palette,
+                onSwitchInput = {
+                    systemService.switchToInput(it)
+                    onSetOverlay(ActiveOverlay.NONE)
+                },
+                onClose = { onSetOverlay(ActiveOverlay.NONE) }
+            )
+
+            ActiveOverlay.CONTROL_CENTER -> ControlCenterSheet(
+                profiles = store.profiles,
+                activeProfile = activeProfile,
+                repo = repo,
+                events = store.localEvents,
+                reminders = store.localReminders,
+                companionUrl = companionUrl,
+                companionPaired = store.companionPaired,
+                sleepTimerMinutes = sleepTimerMinutes,
+                palette = palette,
+                onSelectProfile = { repo.setActiveProfile(it) },
+                onOpenInputs = { onSetOverlay(ActiveOverlay.INPUTS) },
+                onStartScreensaver = {
+                    onSetOverlay(ActiveOverlay.NONE)
+                    onSetScreensaver(true)
+                },
+                onCycleSleepTimer = onCycleSleepTimer,
+                onSyncApple = {
+                    scope.launch {
+                        val bundle = appleCloudService.sync(activeProfile.appleCloud)
+                        repo.updateAppleSyncResults(
+                            profileId = activeProfile.id,
+                            events = bundle.events,
+                            reminders = bundle.reminders,
+                            contacts = bundle.contacts,
+                            status = bundle.statusMessage
+                        )
+                    }
+                },
+                onOpenSystemSettings = { onSetOverlay(ActiveOverlay.SETTINGS) },
+                onSleepTv = {
+                    if (!systemService.sleepTv()) {
+                        onSetOverlay(ActiveOverlay.NONE)
+                        onSetScreensaver(true)
+                    }
+                },
+                onRestartTv = {
+                    onSetOverlay(ActiveOverlay.NONE)
+                    systemService.restartTv()
+                },
+                onClose = { onSetOverlay(ActiveOverlay.NONE) }
+            )
+
+            ActiveOverlay.SETTINGS -> SettingsOverlay(
+                profile = activeProfile,
+                companionUrl = companionUrl,
+                companionPaired = store.companionPaired,
+                deviceModel = systemService.getDeviceModel(),
+                eventsCount = store.localEvents.size,
+                remindersCount = store.localReminders.size,
+                contactsCount = store.localContacts.size,
+                onUpdateProfile = { repo.saveProfile(it) },
+                onStartScreensaver = {
+                    onSetOverlay(ActiveOverlay.NONE)
+                    onSetScreensaver(true)
+                },
+                onSyncApple = {
+                    scope.launch {
+                        val bundle = appleCloudService.sync(activeProfile.appleCloud)
+                        repo.updateAppleSyncResults(
+                            profileId = activeProfile.id,
+                            events = bundle.events,
+                            reminders = bundle.reminders,
+                            contacts = bundle.contacts,
+                            status = bundle.statusMessage
+                        )
+                    }
+                },
+                onResetPairing = { repo.resetCompanionPaired() },
+                onReplayOnboarding = {
+                    onSetOverlay(ActiveOverlay.NONE)
+                    repo.updateOnboarding(step = 0, completed = false)
+                },
+                onFactoryReset = {
+                    onSetOverlay(ActiveOverlay.NONE)
+                    repo.resetAll()
+                },
+                onOpenAndroidSettings = { systemService.openSystemSettings() },
+                onClose = { onSetOverlay(ActiveOverlay.NONE) }
+            )
+
+            ActiveOverlay.ALL_APPS -> AllAppsOverlay(
+                apps = installedApps,
+                pinnedPackages = activeProfile.pinnedAppPackages,
+                palette = palette,
+                onLaunchApp = {
+                    launchAndTrack(it)
+                    onSetOverlay(ActiveOverlay.NONE)
+                },
+                onTogglePin = { repo.toggleFavoriteApp(it) },
+                onClose = { onSetOverlay(ActiveOverlay.NONE) }
+            )
+
+            ActiveOverlay.NONE -> Unit
+        }
+
+        // 4) Fullscreen First-Launch Onboarding Wizard
+        if (!store.onboardingCompleted) {
+            OnboardingOverlay(
+                companionUrl = companionUrl,
+                currentStep = store.onboardingStep,
+                onSkip = { repo.updateOnboarding(completed = true) }
+            )
+        }
+
+        // 5) Fullscreen Ambient Screensaver
+        if (screensaverActive && store.onboardingCompleted) {
+            ScreensaverOverlay(
+                profile = activeProfile,
+                photos = allPhotos,
+                repo = repo,
+                weather = weather,
+                palette = palette,
+                onWake = { onSetScreensaver(false) }
+            )
+        }
+    }
+}

@@ -1,0 +1,352 @@
+package com.acetv.os.server
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import com.acetv.os.data.AppleCloudService
+import com.acetv.os.data.ProfileRepository
+import com.acetv.os.data.TvSystemService
+import com.acetv.os.model.*
+import fi.iki.elonen.NanoHTTPD
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.ByteArrayInputStream
+import java.io.FileInputStream
+
+class CompanionServer(
+    private val context: Context,
+    private val repo: ProfileRepository,
+    private val systemService: TvSystemService,
+    private val appleCloudService: AppleCloudService,
+    private val getStatus: () -> TvStatus,
+    private val onRemoteCommand: (String, String?) -> Unit,
+    val port: Int = 8080
+) : NanoHTTPD(port) {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private var nsdManager: NsdManager? = null
+    private var registrationListener: NsdManager.RegistrationListener? = null
+
+    init {
+        // Android's default java.io.tmpdir is often non-writable; use app cacheDir so
+        // NanoHTTPD can cleanly buffer photo & avatar uploads larger than 1KB!
+        setTempFileManagerFactory {
+            object : TempFileManager {
+                private val tempFiles = mutableListOf<TempFile>()
+                override fun clear() {
+                    tempFiles.forEach { runCatching { it.delete() } }
+                    tempFiles.clear()
+                }
+                override fun createTempFile(filenameHint: String?): TempFile {
+                    val f = DefaultTempFile(context.cacheDir)
+                    tempFiles.add(f)
+                    return f
+                }
+            }
+        }
+    }
+
+    fun startWithMdns() {
+        runCatching { start(SOCKET_READ_TIMEOUT, false) }
+        registerMdns()
+    }
+
+    fun stopWithMdns() {
+        runCatching {
+            registrationListener?.let { nsdManager?.unregisterService(it) }
+        }
+        runCatching { stop() }
+    }
+
+    private fun registerMdns() {
+        runCatching {
+            val info = NsdServiceInfo().apply {
+                serviceName = "ACE-TV-Companion"
+                serviceType = "_http._tcp."
+                port = this@CompanionServer.port
+            }
+            val listener = object : NsdManager.RegistrationListener {
+                override fun onServiceRegistered(serviceInfo: NsdServiceInfo?) {}
+                override fun onRegistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {}
+                override fun onServiceUnregistered(serviceInfo: NsdServiceInfo?) {}
+                override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {}
+            }
+            nsdManager = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
+            registrationListener = listener
+            nsdManager?.registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+        }
+    }
+
+    override fun serve(session: IHTTPSession): Response {
+        val uri = session.uri.trimEnd('/').ifEmpty { "/" }
+        val method = session.method
+
+        if (method == Method.OPTIONS) {
+            return cors(newFixedLengthResponse(Response.Status.OK, MIME_PLAINTEXT, ""))
+        }
+
+        return try {
+            when {
+                // Full State
+                uri == "/api/state" && method == Method.GET -> {
+                    val store = repo.store.value
+                    val payload = FullApiState(
+                        status = getStatus(),
+                        profiles = store.profiles,
+                        photos = repo.allPhotos(),
+                        apps = systemService.getInstalledApps(),
+                        inputs = systemService.getTvInputs(store.customInputLabels),
+                        events = store.localEvents,
+                        reminders = store.localReminders,
+                        contacts = store.localContacts
+                    )
+                    jsonResp(json.encodeToString(payload))
+                }
+
+                // Save Profile
+                uri == "/api/profiles" && method == Method.POST -> {
+                    val body = readBody(session)
+                    val profile = json.decodeFromString<UserProfile>(body)
+                    val saved = repo.saveProfile(profile)
+                    jsonResp(json.encodeToString(saved))
+                }
+
+                // Set Active Profile
+                uri == "/api/profiles/active" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val id = obj["profileId"]?.jsonPrimitive?.content.orEmpty()
+                    repo.setActiveProfile(id)
+                    repo.markCompanionPaired()
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Upload Profile Avatar
+                uri.startsWith("/api/profiles/") && uri.endsWith("/avatar") && method == Method.POST -> {
+                    val rawId = uri.removePrefix("/api/profiles/").removeSuffix("/avatar")
+                    val id = java.net.URLDecoder.decode(rawId, "UTF-8")
+                    val bodyStr = readBody(session)
+                    val obj = json.parseToJsonElement(bodyStr).jsonObject
+                    val b64 = obj["dataBase64"]?.jsonPrimitive?.content.orEmpty()
+                    if (b64.isBlank()) {
+                        return cors(newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json", """{"error":"Empty image payload"}"""))
+                    }
+                    val url = repo.saveProfileAvatar(id, b64)
+                    jsonResp("""{"ok":true,"avatarPhotoUrl":"$url"}""")
+                }
+
+                // Delete Profile
+                uri.startsWith("/api/profiles/") && method == Method.DELETE -> {
+                    val id = uri.removePrefix("/api/profiles/")
+                    repo.deleteProfile(id)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Upload Photo
+                uri == "/api/photos/upload" && method == Method.POST -> {
+                    val req = json.decodeFromString<PhotoUploadRequest>(readBody(session))
+                    val saved = repo.saveUploadedPhoto(req)
+                    jsonResp(json.encodeToString(saved))
+                }
+
+                // Update / Delete Photo
+                uri.startsWith("/api/photos/") && method == Method.PUT -> {
+                    val photo = json.decodeFromString<PhotoItem>(readBody(session))
+                    repo.updatePhoto(photo)
+                    jsonResp("""{"ok":true}""")
+                }
+                uri.startsWith("/api/photos/") && method == Method.DELETE -> {
+                    val id = uri.removePrefix("/api/photos/")
+                    repo.deletePhoto(id)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Apple iCloud Sync
+                uri == "/api/apple/sync" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val profileId = obj["profileId"]?.jsonPrimitive?.content ?: repo.activeProfile().id
+                    val profile = repo.store.value.profiles.find { it.id == profileId } ?: repo.activeProfile()
+                    val bundle = runBlocking { appleCloudService.sync(profile.appleCloud) }
+                    repo.updateAppleSyncResults(
+                        profileId = profile.id,
+                        events = bundle.events,
+                        reminders = bundle.reminders,
+                        contacts = bundle.contacts,
+                        status = bundle.statusMessage
+                    )
+                    val safeMsg = bundle.statusMessage.replace("\"", "'")
+                    jsonResp("""{"ok":true,"message":"$safeMsg"}""")
+                }
+
+                // Reminders
+                uri == "/api/reminders" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val title = obj["title"]?.jsonPrimitive?.content.orEmpty()
+                    val due = obj["dueDate"]?.jsonPrimitive?.content.orEmpty()
+                    if (title.isNotBlank()) repo.addLocalReminder(title, due)
+                    jsonResp("""{"ok":true}""")
+                }
+                uri.startsWith("/api/reminders/") && uri.endsWith("/toggle") && method == Method.POST -> {
+                    val id = uri.removePrefix("/api/reminders/").removeSuffix("/toggle")
+                    repo.toggleReminder(id)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Launch App
+                uri == "/api/apps/launch" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val pkg = obj["packageName"]?.jsonPrimitive?.content.orEmpty()
+                    val ok = systemService.launchApp(pkg)
+                    jsonResp("""{"ok":$ok}""")
+                }
+
+                // Inputs
+                uri == "/api/inputs/switch" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val id = obj["inputId"]?.jsonPrimitive?.content.orEmpty()
+                    val ok = systemService.switchToInput(id)
+                    jsonResp("""{"ok":$ok}""")
+                }
+                uri == "/api/inputs/rename" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val id = obj["inputId"]?.jsonPrimitive?.content.orEmpty()
+                    val label = obj["customLabel"]?.jsonPrimitive?.content.orEmpty()
+                    repo.renameInput(id, label)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Onboarding step / completion sync from phone
+                uri == "/api/onboarding" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val step = obj["step"]?.jsonPrimitive?.content?.toIntOrNull()
+                    val completed = obj["completed"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+                    repo.updateOnboarding(step = step, completed = completed)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Factory reset everything back to fresh onboarding
+                uri == "/api/reset" && method == Method.POST -> {
+                    repo.resetAll()
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Remote Commands
+                uri == "/api/remote" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val cmd = obj["command"]?.jsonPrimitive?.content.orEmpty()
+                    val value = obj["value"]?.jsonPrimitive?.content
+                    onRemoteCommand(cmd, value)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Serve profile avatars
+                uri.startsWith("/media/avatars/") -> {
+                    val id = java.net.URLDecoder.decode(
+                        uri.removePrefix("/media/avatars/").substringBefore("?"),
+                        "UTF-8"
+                    )
+                    val file = repo.avatarFile(id)
+                    if (file != null) {
+                        cors(newFixedLengthResponse(Response.Status.OK, "image/jpeg", FileInputStream(file), file.length())).apply {
+                            addHeader("Cache-Control", "no-store")
+                        }
+                    } else {
+                        cors(newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found"))
+                    }
+                }
+
+                // Serve uploaded photos
+                uri.startsWith("/media/photos/") -> {
+                    val id = uri.removePrefix("/media/photos/")
+                    val file = repo.photoFile(id)
+                    if (file != null) {
+                        val mime = if (file.extension == "png") "image/png" else "image/jpeg"
+                        cors(newFixedLengthResponse(Response.Status.OK, mime, FileInputStream(file), file.length()))
+                    } else {
+                        cors(newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found"))
+                    }
+                }
+
+                // Serve app icons
+                uri.startsWith("/media/icons/") -> {
+                    val pkg = uri.removePrefix("/media/icons/").removeSuffix(".png")
+                    val bytes = systemService.getAppIconPng(pkg)
+                    if (bytes != null) {
+                        cors(
+                            newFixedLengthResponse(
+                                Response.Status.OK,
+                                "image/png",
+                                ByteArrayInputStream(bytes),
+                                bytes.size.toLong()
+                            )
+                        )
+                    } else {
+                        cors(newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "No icon"))
+                    }
+                }
+
+                // Static Companion Web App from assets/web/
+                else -> serveWebAsset(uri)
+            }
+        } catch (e: Exception) {
+            cors(
+                newFixedLengthResponse(
+                    Response.Status.INTERNAL_ERROR,
+                    "application/json",
+                    """{"error":"${e.message?.replace("\"", "'") ?: "Unknown error"}"}"""
+                )
+            )
+        }
+    }
+
+    private fun serveWebAsset(rawUri: String): Response {
+        val cleanPath = rawUri.removePrefix("/").ifEmpty { "index.html" }
+        val assetPath = "web/$cleanPath"
+        val resolved = runCatching { context.assets.open(assetPath) }.getOrNull()
+            ?: runCatching { context.assets.open("web/index.html") }.getOrNull()
+            ?: return cors(
+                newFixedLengthResponse(
+                    Response.Status.NOT_FOUND,
+                    MIME_PLAINTEXT,
+                    "Companion web bundle not found in assets/web/."
+                )
+            )
+        val mime = when {
+            cleanPath.endsWith(".html") || !cleanPath.contains(".") -> "text/html"
+            cleanPath.endsWith(".webmanifest") -> "application/manifest+json"
+            cleanPath.endsWith(".js") -> "application/javascript"
+            cleanPath.endsWith(".css") -> "text/css"
+            cleanPath.endsWith(".svg") -> "image/svg+xml"
+            cleanPath.endsWith(".png") -> "image/png"
+            cleanPath.endsWith(".json") -> "application/json"
+            else -> "application/octet-stream"
+        }
+        return cors(newChunkedResponse(Response.Status.OK, mime, resolved))
+    }
+
+    private fun readBody(session: IHTTPSession): String {
+        val files = HashMap<String, String>()
+        session.parseBody(files)
+        val raw = files["postData"].orEmpty()
+        if (raw.isNotEmpty() && !raw.trimStart().startsWith("{") && !raw.trimStart().startsWith("[")) {
+            val maybeFile = java.io.File(raw)
+            if (maybeFile.exists()) return maybeFile.readText()
+        }
+        return raw
+    }
+
+    private fun jsonResp(body: String): Response =
+        cors(newFixedLengthResponse(Response.Status.OK, "application/json", body))
+
+    private fun cors(resp: Response): Response = resp.apply {
+        addHeader("Access-Control-Allow-Origin", "*")
+        addHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        addHeader("Access-Control-Allow-Headers", "Content-Type, Authorization")
+    }
+}

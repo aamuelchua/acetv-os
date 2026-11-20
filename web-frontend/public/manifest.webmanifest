@@ -1,0 +1,19 @@
+{
+  "name": "ACE TV Companion",
+  "short_name": "ACE TV",
+  "description": "Control your ACE TV OS, upload 4K screensaver photos, switch profiles & sync Apple iCloud.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#060913",
+  "theme_color": "#060913",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

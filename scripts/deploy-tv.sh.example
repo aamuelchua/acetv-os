@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ==============================================================================
+# ACE TV OS — Deploy Script Profile (Copy this file to scripts/deploy-tv.sh)
+#   cp scripts/deploy-tv.sh.example scripts/deploy-tv.sh
+#   chmod +x scripts/deploy-tv.sh
+# ==============================================================================
+
+# 1) Your Android TV's local IP address (Settings -> Network & Internet -> IP)
+TV_IP="${1:-192.168.1.100}"
+ADB_PORT="${ADB_PORT:-5555}"
+COMPANION_PORT="${COMPANION_PORT:-8080}"
+
+# 2) Optional: Local Mac/PC IP on the SAME subnet as your TV.
+#    Leave blank for normal single-network setups. Set this if your computer has
+#    both Ethernet and Wi-Fi on different subnets and macOS routes TV traffic
+#    out the wrong interface (e.g. LOCAL_BIND_IP="192.168.53.244").
+LOCAL_BIND_IP="${LOCAL_BIND_IP:-}"
+
+# 3) Optional: Override the host IP embedded in the TV's QR Code (leave blank
+#    for real Android TVs — they automatically advertise their own LAN IP).
+COMPANION_HOST_OVERRIDE="${COMPANION_HOST_OVERRIDE:-}"
+
+# 4) Optional: Custom JDK path (defaults to Android Studio's bundled JBR on macOS)
+JAVA_HOME_OVERRIDE="${JAVA_HOME_OVERRIDE:-}"
+
+# ==============================================================================
+# Build & Deploy Pipeline (No edits needed below)
+# ==============================================================================
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+BRIDGE_PID=""
+
+cleanup() {
+  if [ -n "$BRIDGE_PID" ]; then
+    kill "$BRIDGE_PID" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+
+echo "==> 1/4 Building Companion Web App (web-frontend)..."
+cd "$ROOT_DIR/web-frontend"
+npm run build
+
+echo "==> 2/4 Copying web bundle into acetv-os assets/web..."
+mkdir -p "$ROOT_DIR/acetv-os/app/src/main/assets/web"
+rm -rf "$ROOT_DIR/acetv-os/app/src/main/assets/web"/*
+cp -R "$ROOT_DIR/web-frontend/dist"/* "$ROOT_DIR/acetv-os/app/src/main/assets/web/"
+
+echo "==> 3/4 Building ACE TV OS APK..."
+cd "$ROOT_DIR/acetv-os"
+if [ -n "$JAVA_HOME_OVERRIDE" ]; then
+  export JAVA_HOME="$JAVA_HOME_OVERRIDE"
+elif [ -d "/Applications/Android Studio.app/Contents/jbr/Contents/Home" ]; then
+  export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+fi
+./gradlew assembleRelease --no-daemon --project-cache-dir "${HOME}/.cache/acetv-os-gradle"
+
+APK="$ROOT_DIR/acetv-os/app/build/outputs/apk/release/app-release.apk"
+echo "==> Built APK: $APK"
+
+ADB_TARGET="${TV_IP}:${ADB_PORT}"
+if [ -n "$LOCAL_BIND_IP" ]; then
+  BRIDGE_PORT=15556
+  echo "==> Bridging ADB via $LOCAL_BIND_IP -> $TV_IP:$ADB_PORT..."
+  python3 - "$LOCAL_BIND_IP" "$TV_IP" "$ADB_PORT" "$BRIDGE_PORT" << 'PY' &
+import socket, sys, threading
+bind_ip, tv_ip, tv_port, local_port = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+def pipe(src, dst):
+    try:
+        while True:
+            d = src.recv(65536)
+            if not d: break
+            dst.sendall(d)
+    except Exception: pass
+    finally: src.close(); dst.close()
+def handle(c):
+    u = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        u.bind((bind_ip, 0))
+        u.settimeout(5)
+        u.connect((tv_ip, tv_port))
+        u.settimeout(None)
+        threading.Thread(target=pipe, args=(c, u), daemon=True).start()
+        threading.Thread(target=pipe, args=(u, c), daemon=True).start()
+    except Exception:
+        c.close(); u.close()
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", local_port))
+s.listen(16)
+while True:
+    c, _ = s.accept()
+    threading.Thread(target=handle, args=(c,), daemon=True).start()
+PY
+  BRIDGE_PID=$!
+  sleep 1
+  ADB_TARGET="127.0.0.1:${BRIDGE_PORT}"
+fi
+
+echo "==> 4/4 Deploying to TV ($ADB_TARGET)..."
+adb disconnect "$ADB_TARGET" 2>/dev/null || true
+adb connect "$ADB_TARGET"
+adb -s "$ADB_TARGET" install -r "$APK"
+
+if [ -n "$COMPANION_HOST_OVERRIDE" ]; then
+  adb -s "$ADB_TARGET" shell am start -n com.acetv.os/.MainActivity --es companion_host "$COMPANION_HOST_OVERRIDE"
+else
+  adb -s "$ADB_TARGET" shell am start -n com.acetv.os/.MainActivity
+fi
+
+echo ""
+echo "Done! ACE TV OS is running on $TV_IP."
+echo "Open Companion Web App at: http://$TV_IP:$COMPANION_PORT"
