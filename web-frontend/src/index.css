@@ -10,6 +10,7 @@
       radial-gradient(circle at 20% 0%, rgba(56, 189, 248, 0.12), transparent 42%),
       radial-gradient(circle at 85% 10%, rgba(99, 102, 241, 0.10), transparent 40%);
     min-height: 100vh;
+    min-height: 100dvh;
     color: #ffffff;
     overflow-x: clip;
     -webkit-tap-highlight-color: transparent;
@@ -69,6 +70,16 @@
   border-color: rgba(255, 255, 255, 0.45);
 }
 
+.pt-safe {
+  padding-top: constant(safe-area-inset-top);
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
 .pb-safe {
-  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  padding-bottom: max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+.px-safe {
+  padding-left: max(1rem, env(safe-area-inset-left, 0px));
+  padding-right: max(1rem, env(safe-area-inset-right, 0px));
 }

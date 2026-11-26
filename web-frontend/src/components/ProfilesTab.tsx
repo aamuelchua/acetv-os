@@ -16,7 +16,13 @@ import {
   Coffee,
   Compass,
 } from 'lucide-react';
-import type { LayoutStyle, ThemePreset, UserProfile } from '../types';
+import type {
+  ClockSize,
+  ClockStyle,
+  GlassIntensity,
+  ThemePreset,
+  UserProfile,
+} from '../types';
 import { tvApi } from '../api/client';
 import { LAYOUT_META, LayoutMiniPreview } from './LayoutPreviewCard';
 
@@ -31,27 +37,23 @@ interface Props {
   onResetAll: () => Promise<void>;
 }
 
-const LAYOUT_OPTIONS: Array<{ id: LayoutStyle; name: string; desc: string }> = [
-  {
-    id: 'CLASSIC_RIGHT',
-    name: 'Classic Forecast',
-    desc: 'Top-right clock & 5-day forecast, greeting on the left.',
-  },
-  {
-    id: 'LOCKSCREEN_LEFT',
-    name: 'Apple Lock Screen',
-    desc: 'Large thin left-aligned clock & inline weather.',
-  },
-  {
-    id: 'DEPTH_CENTER',
-    name: 'Apple Depth Clock',
-    desc: 'Centered clock layered behind your wallpaper foreground.',
-  },
-  {
-    id: 'AMBIENT_SPLIT',
-    name: 'Smart Home Split',
-    desc: 'Clock & weather paired with your Apple Calendar card.',
-  },
+const CLOCK_STYLES: Array<{ id: ClockStyle; label: string }> = [
+  { id: 'ULTRA_LIGHT', label: 'Ultra Light' },
+  { id: 'CLASSIC', label: 'Classic' },
+  { id: 'BOLD_MODERN', label: 'Bold Modern' },
+  { id: 'ROUNDED_DIGITAL', label: 'Digital Mono' },
+];
+
+const CLOCK_SIZES: Array<{ id: ClockSize; label: string }> = [
+  { id: 'COMPACT', label: 'Compact' },
+  { id: 'MEDIUM', label: 'Medium' },
+  { id: 'LARGE', label: 'Large' },
+];
+
+const GLASS_INTENSITIES: Array<{ id: GlassIntensity; label: string }> = [
+  { id: 'CLEAR', label: 'Clear Glass' },
+  { id: 'FROSTED', label: 'Frosted Liquid' },
+  { id: 'SOLID_DARK', label: 'Solid Dark' },
 ];
 
 const THEME_OPTIONS: Array<{ id: ThemePreset; name: string; swatch: string }> = [
@@ -94,6 +96,7 @@ export const ProfilesTab: React.FC<Props> = ({
   const [selectedId, setSelectedId] = useState<string>(activeProfileId);
   const current = profiles.find((p) => p.id === selectedId) || profiles[0];
   const [draft, setDraft] = useState<UserProfile>(current);
+  const draftRef = useRef<UserProfile>(current);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const selfieInputRef = useRef<HTMLInputElement>(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
@@ -103,11 +106,17 @@ export const ProfilesTab: React.FC<Props> = ({
   >([]);
 
   useEffect(() => {
+    setSelectedId(activeProfileId);
+  }, [activeProfileId]);
+
+  useEffect(() => {
     setDraft(current);
+    draftRef.current = current;
   }, [current]);
 
   const applyImmediate = (patch: Partial<UserProfile>) => {
-    const next = { ...draft, ...patch };
+    const next = { ...draftRef.current, ...patch };
+    draftRef.current = next;
     setDraft(next);
     void onSaveProfile(next);
   };
@@ -144,6 +153,15 @@ export const ProfilesTab: React.FC<Props> = ({
         syncCalendar: true,
         syncReminders: true,
         syncContacts: true,
+        lastSyncStatus: 'Not configured yet',
+      },
+      integrations: {
+        calendarFeeds: [],
+        pinnedNote: '',
+        homeAssistantUrl: '',
+        homeAssistantToken: '',
+        rssFeedName: '',
+        rssFeedUrl: '',
       },
     };
     await onSaveProfile(newProfile);
@@ -177,7 +195,12 @@ export const ProfilesTab: React.FC<Props> = ({
             return (
               <button
                 key={p.id}
-                onClick={() => setSelectedId(p.id)}
+                onClick={() => {
+                  setSelectedId(p.id);
+                  if (p.id !== activeProfileId) {
+                    void onActivateProfile(p.id);
+                  }
+                }}
                 className={`px-3.5 py-2.5 rounded-2xl border flex items-center gap-2.5 shrink-0 transition ${
                   isSelected
                     ? 'bg-white/15 border-white'
@@ -354,9 +377,14 @@ export const ProfilesTab: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Layout Style with Visual Mini-Previews (instant apply) */}
-        <div>
-          <label className="text-xs text-white/60 block mb-2">Home Screen Layout</label>
+        {/* Layout Style with Visual Mini-Previews (Minimal -> Complications) */}
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <label className="text-xs text-white/60">
+              Home Screen Layout (Minimal → Complications)
+            </label>
+            <span className="text-[11px] text-white/45">8 styles</span>
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {LAYOUT_META.map((opt) => (
               <button
@@ -371,11 +399,147 @@ export const ProfilesTab: React.FC<Props> = ({
               >
                 <LayoutMiniPreview styleId={opt.id} />
                 <div>
-                  <div className="font-medium text-sm">{opt.name}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-sm">{opt.name}</span>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/10 text-white/75">
+                      {opt.category}
+                    </span>
+                  </div>
                   <div className="text-[11px] text-white/55 mt-0.5 leading-relaxed">{opt.desc}</div>
                 </div>
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Clock & Glass Customization Studio */}
+        <div className="space-y-4 pt-2 border-t border-white/10">
+          <div className="text-xs font-semibold text-white/75 uppercase tracking-wider">
+            Clock, Glass &amp; Wallpaper Studio
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="text-xs text-white/60 block mb-1.5">Clock Typography</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {CLOCK_STYLES.map((c) => {
+                  const active = (draft.clockStyle || 'ULTRA_LIGHT') === c.id;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => applyImmediate({ clockStyle: c.id })}
+                      className={`px-3 py-2 rounded-xl text-xs font-medium border transition ${
+                        active
+                          ? 'bg-white text-slate-950 border-white'
+                          : 'bg-white/[0.04] text-white/80 border-white/10 hover:bg-white/10'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="text-xs text-white/60 block mb-1.5">Clock Size</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {CLOCK_SIZES.map((s) => {
+                    const active = (draft.clockSize || 'MEDIUM') === s.id;
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => applyImmediate({ clockSize: s.id })}
+                        className={`px-2.5 py-2 rounded-xl text-xs font-medium border transition ${
+                          active
+                            ? 'bg-white text-slate-950 border-white'
+                            : 'bg-white/[0.04] text-white/80 border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="text-xs text-white/60 block mb-1.5">Glass Surface</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {GLASS_INTENSITIES.map((g) => {
+                    const active = (draft.glassIntensity || 'FROSTED') === g.id;
+                    return (
+                      <button
+                        key={g.id}
+                        type="button"
+                        onClick={() => applyImmediate({ glassIntensity: g.id })}
+                        className={`px-2 py-2 rounded-xl text-[11px] font-medium border transition ${
+                          active
+                            ? 'bg-white text-slate-950 border-white'
+                            : 'bg-white/[0.04] text-white/80 border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        {g.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="glass-row rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-white/85">Wallpaper Dimming</span>
+                <span className="text-white/60">
+                  {Math.round((draft.wallpaperDimming ?? 0.35) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={75}
+                step={5}
+                value={Math.round((draft.wallpaperDimming ?? 0.35) * 100)}
+                onChange={(e) => {
+                  const val = Number(e.target.value) / 100;
+                  const next = { ...draftRef.current, wallpaperDimming: val };
+                  draftRef.current = next;
+                  setDraft(next);
+                }}
+                onPointerUp={() => void onSaveProfile(draftRef.current)}
+                onMouseUp={() => void onSaveProfile(draftRef.current)}
+                onTouchEnd={() => void onSaveProfile(draftRef.current)}
+                className="w-full accent-white cursor-pointer"
+              />
+            </div>
+
+            <div className="glass-row rounded-2xl p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-white/85">Favourites Row Density</span>
+                <span className="text-white/60">{draft.favouritesColumns ?? 6} apps</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[4, 5, 6].map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => applyImmediate({ favouritesColumns: n })}
+                    className={`py-1.5 rounded-xl text-xs font-medium border transition ${
+                      (draft.favouritesColumns ?? 6) === n
+                        ? 'bg-white text-slate-950 border-white'
+                        : 'bg-white/[0.04] text-white/75 border-white/10'
+                    }`}
+                  >
+                    {n} tiles
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </div>
 
@@ -446,36 +610,49 @@ export const ProfilesTab: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Instant Display & Screensaver Toggles */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {[
-            { key: 'use24HourClock', label: '24-Hour Clock' },
-            { key: 'show7DayForecast', label: '5-Day Weather Forecast' },
-            { key: 'showAgendaWidget', label: 'Calendar Up Next Card' },
-            { key: 'screensaverKenBurns', label: 'Screensaver Motion' },
-            { key: 'screensaverShowClock', label: 'Clock on Screensaver' },
-          ].map(({ key, label }) => {
-            const val = Boolean((draft as any)[key]);
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => applyImmediate({ [key]: !val } as Partial<UserProfile>)}
-                className="flex items-center justify-between p-3.5 rounded-2xl glass-row text-left"
-              >
-                <span className="text-xs font-medium">{label}</span>
-                <span
-                  className={`w-9 h-5 rounded-full p-0.5 transition flex items-center ${
-                    val ? 'bg-white justify-end' : 'bg-white/20 justify-start'
-                  }`}
+        {/* Modular Complications & Display Toggles */}
+        <div className="space-y-2.5">
+          <div className="text-xs font-semibold text-white/75 uppercase tracking-wider">
+            Modular Widgets &amp; Complications
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {[
+              { key: 'showClock', label: 'Show Clock', fallback: true },
+              { key: 'use24HourClock', label: '24-Hour Clock', fallback: false },
+              { key: 'showGreeting', label: 'Personal Greeting', fallback: true },
+              { key: 'showWeatherComplication', label: 'Weather Complication', fallback: true },
+              { key: 'show7DayForecast', label: '5-Day Weather Forecast', fallback: true },
+              { key: 'showAgendaWidget', label: 'Calendar Up Next Card', fallback: true },
+              { key: 'showRemindersComplication', label: 'Reminders Complication', fallback: true },
+              { key: 'showInputsBar', label: 'HDMI Inputs Shortcut', fallback: true },
+              { key: 'showContinueWatching', label: 'Continue Watching Row', fallback: true },
+              { key: 'showPhotoCaption', label: 'Wallpaper Location Caption', fallback: true },
+              { key: 'screensaverKenBurns', label: 'Screensaver Motion', fallback: true },
+              { key: 'screensaverShowClock', label: 'Clock on Screensaver', fallback: true },
+            ].map(({ key, label, fallback }) => {
+              const raw = (draft as any)[key];
+              const val = raw === undefined ? fallback : Boolean(raw);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => applyImmediate({ [key]: !val } as Partial<UserProfile>)}
+                  className="flex items-center justify-between p-3.5 rounded-2xl glass-row text-left"
                 >
+                  <span className="text-xs font-medium">{label}</span>
                   <span
-                    className={`w-4 h-4 rounded-full ${val ? 'bg-slate-950' : 'bg-white'}`}
-                  />
-                </span>
-              </button>
-            );
-          })}
+                    className={`w-9 h-5 rounded-full p-0.5 transition flex items-center ${
+                      val ? 'bg-white justify-end' : 'bg-white/20 justify-start'
+                    }`}
+                  >
+                    <span
+                      className={`w-4 h-4 rounded-full ${val ? 'bg-slate-950' : 'bg-white'}`}
+                    />
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

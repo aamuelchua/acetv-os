@@ -82,7 +82,9 @@ class ProfileRepository(private val context: Context) {
         if (storeFile.exists()) {
             runCatching {
                 val parsed = json.decodeFromString<PersistedStore>(storeFile.readText())
-                if (parsed.profiles.isNotEmpty()) return parsed
+                if (parsed.profiles.isNotEmpty()) {
+                    return migrateLegacyGlobalData(parsed)
+                }
             }
         }
         val defaultStore = PersistedStore(
@@ -117,9 +119,9 @@ class ProfileRepository(private val context: Context) {
                     id = "default-living",
                     name = "Family & Guests",
                     tvTitle = "Living Room",
-                    avatarEmoji = "🏡",
+                    avatarEmoji = "home",
                     accentColor = "#A78BFA",
-                    layoutStyle = LayoutStyle.LOCKSCREEN_LEFT,
+                    layoutStyle = LayoutStyle.MINIMAL_ZEN,
                     themePreset = ThemePreset.OCEAN_MIST,
                     use24HourClock = true,
                     show7DayForecast = false,
@@ -135,14 +137,70 @@ class ProfileRepository(private val context: Context) {
                         "com.spotify.tv.android"
                     )
                 )
-            ),
-            localEvents = emptyList(),
-            localReminders = emptyList()
+            )
         )
         runCatching {
             storeFile.writeText(json.encodeToString(defaultStore))
         }
         return defaultStore
+    }
+
+    /**
+     * One-time migration: moves any legacy global events/reminders/contacts/launchCounts
+     * strictly into the profile that originally owned them (preferring the first profile
+     * with Apple iCloud configured, otherwise activeProfileId) and clears legacy globals
+     * so other profiles can NEVER see another user's private calendar or reminders.
+     */
+    private fun migrateLegacyGlobalData(parsed: PersistedStore): PersistedStore {
+        val hasLegacy = parsed.localEvents.isNotEmpty() ||
+            parsed.localReminders.isNotEmpty() ||
+            parsed.localContacts.isNotEmpty() ||
+            parsed.appLaunchCounts.isNotEmpty()
+        if (!hasLegacy) return parsed
+
+        val ownerId = parsed.profiles
+            .firstOrNull {
+                it.appleCloud.enabled ||
+                    it.appleCloud.webcalUrl.isNotBlank() ||
+                    it.appleCloud.appleId.isNotBlank()
+            }?.id
+            ?: parsed.profiles.find { it.id == parsed.activeProfileId }?.id
+            ?: parsed.profiles.first().id
+
+        val nextEvents = parsed.profileEvents.toMutableMap()
+        if (parsed.localEvents.isNotEmpty() && nextEvents[ownerId].isNullOrEmpty()) {
+            nextEvents[ownerId] = parsed.localEvents.map { it.copy(profileId = ownerId) }
+        }
+
+        val nextReminders = parsed.profileReminders.toMutableMap()
+        if (parsed.localReminders.isNotEmpty() && nextReminders[ownerId].isNullOrEmpty()) {
+            nextReminders[ownerId] = parsed.localReminders.map { it.copy(profileId = ownerId) }
+        }
+
+        val nextContacts = parsed.profileContacts.toMutableMap()
+        if (parsed.localContacts.isNotEmpty() && nextContacts[ownerId].isNullOrEmpty()) {
+            nextContacts[ownerId] = parsed.localContacts.map { it.copy(profileId = ownerId) }
+        }
+
+        val nextLaunches = parsed.profileAppLaunchCounts.toMutableMap()
+        if (parsed.appLaunchCounts.isNotEmpty() && nextLaunches[ownerId].isNullOrEmpty()) {
+            nextLaunches[ownerId] = parsed.appLaunchCounts
+        }
+
+        val migrated = parsed.copy(
+            localEvents = emptyList(),
+            localReminders = emptyList(),
+            localContacts = emptyList(),
+            appLaunchCounts = emptyMap(),
+            profileEvents = nextEvents,
+            profileReminders = nextReminders,
+            profileContacts = nextContacts,
+            profileAppLaunchCounts = nextLaunches
+        )
+        runCatching {
+            storeFile.writeText(json.encodeToString(migrated))
+        }
+        return migrated
     }
 
     @Synchronized
@@ -157,6 +215,29 @@ class ProfileRepository(private val context: Context) {
         val current = _store.value
         return current.profiles.find { it.id == current.activeProfileId }
             ?: current.profiles.first()
+    }
+
+    fun eventsForProfile(profileId: String): List<CalendarEvent> =
+        _store.value.profileEvents[profileId].orEmpty()
+
+    fun remindersForProfile(profileId: String): List<ReminderItem> =
+        _store.value.profileReminders[profileId].orEmpty()
+
+    fun contactsForProfile(profileId: String): List<ContactItem> =
+        _store.value.profileContacts[profileId].orEmpty()
+
+    fun appLaunchCountsForProfile(profileId: String): Map<String, Int> =
+        _store.value.profileAppLaunchCounts[profileId].orEmpty()
+
+    fun profileDataMap(): Map<String, ProfileDataBucket> {
+        val cur = _store.value
+        return cur.profiles.associate { p ->
+            p.id to ProfileDataBucket(
+                events = cur.profileEvents[p.id].orEmpty(),
+                reminders = cur.profileReminders[p.id].orEmpty(),
+                contacts = cur.profileContacts[p.id].orEmpty()
+            )
+        }
     }
 
     fun allPhotos(): List<PhotoItem> {
@@ -179,6 +260,9 @@ class ProfileRepository(private val context: Context) {
             }
         return cur.photos + builtins
     }
+
+    fun photosForProfile(profileId: String): List<PhotoItem> =
+        allPhotos().filter { it.profileId.isEmpty() || it.profileId == profileId }
 
     fun photoFile(photoId: String): File? {
         val item = _store.value.photos.find { it.id == photoId } ?: return null
@@ -208,7 +292,26 @@ class ProfileRepository(private val context: Context) {
         if (cur.profiles.size <= 1) return
         val remaining = cur.profiles.filterNot { it.id == id }
         val nextActive = if (cur.activeProfileId == id) remaining.first().id else cur.activeProfileId
-        persist(cur.copy(profiles = remaining, activeProfileId = nextActive))
+
+        // Clean up private photos and avatar belonging solely to this deleted profile
+        cur.photos.filter { it.profileId == id }.forEach { photo ->
+            runCatching { File(photosDir, photo.filename).delete() }
+        }
+        avatarsDir.listFiles()
+            ?.filter { it.name.startsWith("${id}_") || it.name == "$id.jpg" }
+            ?.forEach { runCatching { it.delete() } }
+
+        persist(
+            cur.copy(
+                profiles = remaining,
+                activeProfileId = nextActive,
+                photos = cur.photos.filterNot { it.profileId == id },
+                profileEvents = cur.profileEvents - id,
+                profileReminders = cur.profileReminders - id,
+                profileContacts = cur.profileContacts - id,
+                profileAppLaunchCounts = cur.profileAppLaunchCounts - id
+            )
+        )
     }
 
     fun setActiveProfile(id: String) {
@@ -256,11 +359,13 @@ class ProfileRepository(private val context: Context) {
         }
     }
 
-    fun recordAppLaunch(packageName: String) {
+    fun recordAppLaunch(packageName: String, profileId: String = activeProfile().id) {
         val cur = _store.value
-        val next = cur.appLaunchCounts.toMutableMap()
-        next[packageName] = (next[packageName] ?: 0) + 1
-        persist(cur.copy(appLaunchCounts = next))
+        val allMaps = cur.profileAppLaunchCounts.toMutableMap()
+        val profileMap = allMaps[profileId].orEmpty().toMutableMap()
+        profileMap[packageName] = (profileMap[packageName] ?: 0) + 1
+        allMaps[profileId] = profileMap
+        persist(cur.copy(profileAppLaunchCounts = allMaps))
     }
 
     fun toggleFavoriteApp(packageName: String) {
@@ -275,7 +380,6 @@ class ProfileRepository(private val context: Context) {
 
     fun saveProfileAvatar(profileId: String, dataBase64: String): String {
         val bytes = Base64.decode(dataBase64, Base64.DEFAULT)
-        // Delete previous avatar files for this profile to avoid stale cache
         avatarsDir.listFiles()?.filter { it.name.startsWith("${profileId}_") || it.name == "$profileId.jpg" }?.forEach { it.delete() }
         val ts = System.currentTimeMillis()
         val file = File(avatarsDir, "${profileId}_${ts}.jpg")
@@ -354,7 +458,11 @@ class ProfileRepository(private val context: Context) {
         persist(cur.copy(customInputLabels = nextMap))
     }
 
-    fun addLocalReminder(title: String, dueDate: String) {
+    fun addLocalReminder(
+        title: String,
+        dueDate: String,
+        profileId: String = activeProfile().id
+    ) {
         val cur = _store.value
         val item = ReminderItem(
             id = "rem-${System.currentTimeMillis()}",
@@ -362,20 +470,30 @@ class ProfileRepository(private val context: Context) {
             dueDate = dueDate.ifBlank { "Today" },
             completed = false,
             listName = "ACE TV",
-            source = "local"
+            source = "local",
+            profileId = profileId
         )
-        persist(cur.copy(localReminders = listOf(item) + cur.localReminders))
+        val nextMap = cur.profileReminders.toMutableMap()
+        nextMap[profileId] = listOf(item) + nextMap[profileId].orEmpty()
+        persist(cur.copy(profileReminders = nextMap))
     }
 
-    fun toggleReminder(id: String) {
+    fun toggleReminder(id: String, profileId: String? = null) {
         val cur = _store.value
-        persist(
-            cur.copy(
-                localReminders = cur.localReminders.map {
-                    if (it.id == id) it.copy(completed = !it.completed) else it
-                }
-            )
-        )
+        val nextMap = cur.profileReminders.mapValues { (pid, list) ->
+            if (profileId != null && pid != profileId) list
+            else list.map { if (it.id == id) it.copy(completed = !it.completed) else it }
+        }
+        persist(cur.copy(profileReminders = nextMap))
+    }
+
+    fun deleteReminder(id: String, profileId: String? = null) {
+        val cur = _store.value
+        val nextMap = cur.profileReminders.mapValues { (pid, list) ->
+            if (profileId != null && pid != profileId) list
+            else list.filterNot { it.id == id }
+        }
+        persist(cur.copy(profileReminders = nextMap))
     }
 
     fun updateAppleSyncResults(
@@ -397,14 +515,25 @@ class ProfileRepository(private val context: Context) {
                 )
             } else p
         }
-        val keepLocalEvents = cur.localEvents.filter { it.source == "local" }
-        val keepLocalReminders = cur.localReminders.filter { it.source == "local" }
+
+        val existingLocalEvents = cur.profileEvents[profileId].orEmpty().filter { it.source == "local" }
+        val existingLocalReminders = cur.profileReminders[profileId].orEmpty().filter { it.source == "local" }
+
+        val nextEvents = cur.profileEvents.toMutableMap()
+        nextEvents[profileId] = events.map { it.copy(profileId = profileId) } + existingLocalEvents
+
+        val nextReminders = cur.profileReminders.toMutableMap()
+        nextReminders[profileId] = reminders.map { it.copy(profileId = profileId) } + existingLocalReminders
+
+        val nextContacts = cur.profileContacts.toMutableMap()
+        nextContacts[profileId] = contacts.map { it.copy(profileId = profileId) }
+
         persist(
             cur.copy(
                 profiles = updatedProfiles,
-                localEvents = events + keepLocalEvents,
-                localReminders = reminders + keepLocalReminders,
-                localContacts = contacts
+                profileEvents = nextEvents,
+                profileReminders = nextReminders,
+                profileContacts = nextContacts
             )
         )
     }

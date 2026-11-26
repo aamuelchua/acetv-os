@@ -4,10 +4,36 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 enum class LayoutStyle {
+    MINIMAL_ZEN,
+    CINEMA_GALLERY,
     CLASSIC_RIGHT,
     LOCKSCREEN_LEFT,
     DEPTH_CENTER,
-    AMBIENT_SPLIT
+    AMBIENT_SPLIT,
+    COMPLICATIONS_DASH,
+    BENTO_COMMAND
+}
+
+@Serializable
+enum class ClockStyle {
+    ULTRA_LIGHT,
+    CLASSIC,
+    BOLD_MODERN,
+    ROUNDED_DIGITAL
+}
+
+@Serializable
+enum class ClockSize {
+    COMPACT,
+    MEDIUM,
+    LARGE
+}
+
+@Serializable
+enum class GlassIntensity {
+    CLEAR,
+    FROSTED,
+    SOLID_DARK
 }
 
 @Serializable
@@ -33,6 +59,25 @@ data class AppleCloudConfig(
 )
 
 @Serializable
+data class CalendarFeedConfig(
+    val id: String,
+    val name: String,
+    val url: String,
+    val provider: String = "ics", // "apple", "google", "outlook", "ics"
+    val enabled: Boolean = true
+)
+
+@Serializable
+data class ProfileIntegrations(
+    val calendarFeeds: List<CalendarFeedConfig> = emptyList(),
+    val pinnedNote: String = "",
+    val homeAssistantUrl: String = "",
+    val homeAssistantToken: String = "",
+    val rssFeedName: String = "",
+    val rssFeedUrl: String = ""
+)
+
+@Serializable
 data class UserProfile(
     val id: String,
     val name: String,
@@ -42,10 +87,21 @@ data class UserProfile(
     val accentColor: String = "#38BDF8",
     val layoutStyle: LayoutStyle = LayoutStyle.CLASSIC_RIGHT,
     val themePreset: ThemePreset = ThemePreset.LIQUID_GLASS_DARK,
+    val clockStyle: ClockStyle = ClockStyle.ULTRA_LIGHT,
+    val clockSize: ClockSize = ClockSize.MEDIUM,
+    val glassIntensity: GlassIntensity = GlassIntensity.FROSTED,
     val use24HourClock: Boolean = false,
+    val showClock: Boolean = true,
+    val showGreeting: Boolean = true,
+    val showWeatherComplication: Boolean = true,
     val show7DayForecast: Boolean = true,
     val showAgendaWidget: Boolean = true,
+    val showRemindersComplication: Boolean = true,
     val showInputsBar: Boolean = true,
+    val showPhotoCaption: Boolean = true,
+    val showContinueWatching: Boolean = true,
+    val favouritesColumns: Int = 6,
+    val wallpaperDimming: Float = 0.35f,
     val temperatureUnit: String = "C",
     val weatherCity: String = "Singapore",
     val weatherLat: Double = 1.3521,
@@ -57,7 +113,8 @@ data class UserProfile(
     val screensaverKenBurns: Boolean = true,
     val screensaverShowClock: Boolean = true,
     val pinnedAppPackages: List<String> = emptyList(),
-    val appleCloud: AppleCloudConfig = AppleCloudConfig()
+    val appleCloud: AppleCloudConfig = AppleCloudConfig(),
+    val integrations: ProfileIntegrations = ProfileIntegrations()
 )
 
 @Serializable
@@ -83,7 +140,8 @@ data class CalendarEvent(
     val location: String = "",
     val isAllDay: Boolean = false,
     val calendarName: String = "Calendar",
-    val source: String = "local"
+    val source: String = "local",
+    val profileId: String = ""
 )
 
 @Serializable
@@ -94,7 +152,8 @@ data class ReminderItem(
     val completed: Boolean = false,
     val listName: String = "Reminders",
     val priority: Int = 0,
-    val source: String = "local"
+    val source: String = "local",
+    val profileId: String = ""
 )
 
 @Serializable
@@ -105,7 +164,8 @@ data class ContactItem(
     val email: String = "",
     val phone: String = "",
     val birthday: String = "",
-    val source: String = "local"
+    val source: String = "local",
+    val profileId: String = ""
 )
 
 @Serializable
@@ -170,7 +230,14 @@ data class TvStatus(
     val weatherTemp: String,
     val onboardingCompleted: Boolean = false,
     val onboardingStep: Int = 0,
-    val appVersion: String = "1.0.0"
+    val appVersion: String = "1.1.0"
+)
+
+@Serializable
+data class ProfileDataBucket(
+    val events: List<CalendarEvent> = emptyList(),
+    val reminders: List<ReminderItem> = emptyList(),
+    val contacts: List<ContactItem> = emptyList()
 )
 
 @Serializable
@@ -185,10 +252,16 @@ data class PersistedStore(
     val hiddenBuiltinPhotoIds: List<String> = emptyList(),
     val builtinPhotoOverrides: Map<String, PhotoItem> = emptyMap(),
     val customInputLabels: Map<String, String> = emptyMap(),
+    // Legacy global fields kept for seamless one-time migration on load
     val appLaunchCounts: Map<String, Int> = emptyMap(),
     val localEvents: List<CalendarEvent> = emptyList(),
     val localReminders: List<ReminderItem> = emptyList(),
-    val localContacts: List<ContactItem> = emptyList()
+    val localContacts: List<ContactItem> = emptyList(),
+    // Strictly isolated per-profile data maps keyed by profileId
+    val profileAppLaunchCounts: Map<String, Map<String, Int>> = emptyMap(),
+    val profileEvents: Map<String, List<CalendarEvent>> = emptyMap(),
+    val profileReminders: Map<String, List<ReminderItem>> = emptyMap(),
+    val profileContacts: Map<String, List<ContactItem>> = emptyMap()
 )
 
 @Serializable
@@ -200,7 +273,8 @@ data class FullApiState(
     val inputs: List<TvInputItem>,
     val events: List<CalendarEvent>,
     val reminders: List<ReminderItem>,
-    val contacts: List<ContactItem>
+    val contacts: List<ContactItem>,
+    val profileData: Map<String, ProfileDataBucket> = emptyMap()
 )
 
 @Serializable

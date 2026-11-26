@@ -161,18 +161,18 @@ fun SettingsOverlay(
                                 SettingsActionRow(
                                     title = "Layout Style",
                                     value = when (profile.layoutStyle) {
+                                        LayoutStyle.MINIMAL_ZEN -> "Minimal Zen"
+                                        LayoutStyle.CINEMA_GALLERY -> "Cinema Gallery"
                                         LayoutStyle.CLASSIC_RIGHT -> "Classic Forecast"
                                         LayoutStyle.LOCKSCREEN_LEFT -> "Apple Lock Screen"
                                         LayoutStyle.DEPTH_CENTER -> "Apple Depth Clock"
                                         LayoutStyle.AMBIENT_SPLIT -> "Smart Home Split"
+                                        LayoutStyle.COMPLICATIONS_DASH -> "Complications Hub"
+                                        LayoutStyle.BENTO_COMMAND -> "Bento Command Center"
                                     },
                                     onClick = {
-                                        val next = when (profile.layoutStyle) {
-                                            LayoutStyle.CLASSIC_RIGHT -> LayoutStyle.LOCKSCREEN_LEFT
-                                            LayoutStyle.LOCKSCREEN_LEFT -> LayoutStyle.DEPTH_CENTER
-                                            LayoutStyle.DEPTH_CENTER -> LayoutStyle.AMBIENT_SPLIT
-                                            LayoutStyle.AMBIENT_SPLIT -> LayoutStyle.CLASSIC_RIGHT
-                                        }
+                                        val list = LayoutStyle.entries
+                                        val next = list[(list.indexOf(profile.layoutStyle) + 1) % list.size]
                                         onUpdateProfile(profile.copy(layoutStyle = next))
                                     }
                                 )
@@ -191,10 +191,77 @@ fun SettingsOverlay(
                                 )
 
                                 SettingsActionRow(
+                                    title = "Glass Style",
+                                    value = when (profile.glassIntensity) {
+                                        GlassIntensity.CLEAR -> "Clear Glass"
+                                        GlassIntensity.FROSTED -> "Frosted Liquid"
+                                        GlassIntensity.SOLID_DARK -> "Solid Dark"
+                                    },
+                                    onClick = {
+                                        val list = GlassIntensity.entries
+                                        val next = list[(list.indexOf(profile.glassIntensity) + 1) % list.size]
+                                        onUpdateProfile(profile.copy(glassIntensity = next))
+                                    }
+                                )
+
+                                SettingsActionRow(
+                                    title = "Clock Typography",
+                                    value = when (profile.clockStyle) {
+                                        ClockStyle.ULTRA_LIGHT -> "Ultra Light"
+                                        ClockStyle.CLASSIC -> "Classic"
+                                        ClockStyle.BOLD_MODERN -> "Bold Modern"
+                                        ClockStyle.ROUNDED_DIGITAL -> "Digital Mono"
+                                    },
+                                    onClick = {
+                                        val list = ClockStyle.entries
+                                        val next = list[(list.indexOf(profile.clockStyle) + 1) % list.size]
+                                        onUpdateProfile(profile.copy(clockStyle = next))
+                                    }
+                                )
+
+                                SettingsActionRow(
+                                    title = "Clock Size",
+                                    value = when (profile.clockSize) {
+                                        ClockSize.COMPACT -> "Compact"
+                                        ClockSize.MEDIUM -> "Medium"
+                                        ClockSize.LARGE -> "Large"
+                                    },
+                                    onClick = {
+                                        val list = ClockSize.entries
+                                        val next = list[(list.indexOf(profile.clockSize) + 1) % list.size]
+                                        onUpdateProfile(profile.copy(clockSize = next))
+                                    }
+                                )
+
+                                SettingsActionRow(
                                     title = "Clock Format",
                                     value = if (profile.use24HourClock) "24-Hour" else "12-Hour",
                                     onClick = {
                                         onUpdateProfile(profile.copy(use24HourClock = !profile.use24HourClock))
+                                    }
+                                )
+
+                                SettingsActionRow(
+                                    title = "Show Clock",
+                                    value = if (profile.showClock) "On" else "Off",
+                                    onClick = {
+                                        onUpdateProfile(profile.copy(showClock = !profile.showClock))
+                                    }
+                                )
+
+                                SettingsActionRow(
+                                    title = "Personal Greeting",
+                                    value = if (profile.showGreeting) "On" else "Off",
+                                    onClick = {
+                                        onUpdateProfile(profile.copy(showGreeting = !profile.showGreeting))
+                                    }
+                                )
+
+                                SettingsActionRow(
+                                    title = "Weather Complication",
+                                    value = if (profile.showWeatherComplication) "On" else "Off",
+                                    onClick = {
+                                        onUpdateProfile(profile.copy(showWeatherComplication = !profile.showWeatherComplication))
                                     }
                                 )
 
@@ -216,10 +283,39 @@ fun SettingsOverlay(
                                 )
 
                                 SettingsActionRow(
-                                    title = "Up Next Card",
+                                    title = "Up Next Calendar Card",
                                     value = if (profile.showAgendaWidget) "On" else "Off",
                                     onClick = {
                                         onUpdateProfile(profile.copy(showAgendaWidget = !profile.showAgendaWidget))
+                                    }
+                                )
+
+                                SettingsActionRow(
+                                    title = "Reminders Complication",
+                                    value = if (profile.showRemindersComplication) "On" else "Off",
+                                    onClick = {
+                                        onUpdateProfile(profile.copy(showRemindersComplication = !profile.showRemindersComplication))
+                                    }
+                                )
+
+                                SettingsActionRow(
+                                    title = "Favourites Row Size",
+                                    value = "${profile.favouritesColumns.coerceIn(4, 6)} apps",
+                                    onClick = {
+                                        val next = when (profile.favouritesColumns) {
+                                            4 -> 5
+                                            5 -> 6
+                                            else -> 4
+                                        }
+                                        onUpdateProfile(profile.copy(favouritesColumns = next))
+                                    }
+                                )
+
+                                SettingsActionRow(
+                                    title = "Continue Watching Row",
+                                    value = if (profile.showContinueWatching) "On" else "Off",
+                                    onClick = {
+                                        onUpdateProfile(profile.copy(showContinueWatching = !profile.showContinueWatching))
                                     }
                                 )
                             }

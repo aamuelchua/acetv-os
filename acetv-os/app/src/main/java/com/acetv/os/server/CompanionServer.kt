@@ -33,6 +33,7 @@ class CompanionServer(
 
     private var nsdManager: NsdManager? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
+    private var mdnsResponder: MdnsHostnameResponder? = null
 
     init {
         // Android's default java.io.tmpdir is often non-writable; use app cacheDir so
@@ -56,9 +57,17 @@ class CompanionServer(
     fun startWithMdns() {
         runCatching { start(SOCKET_READ_TIMEOUT, false) }
         registerMdns()
+        mdnsResponder = MdnsHostnameResponder(
+            context = context,
+            hostname = "acetvos",
+            httpPort = port,
+            getIpAddress = { systemService.getLocalIpAddress() }
+        ).also { it.start() }
     }
 
     fun stopWithMdns() {
+        runCatching { mdnsResponder?.stop() }
+        mdnsResponder = null
         runCatching {
             registrationListener?.let { nsdManager?.unregisterService(it) }
         }
@@ -94,18 +103,22 @@ class CompanionServer(
 
         return try {
             when {
-                // Full State
+                // Full State (strictly scoped to requested or active profile, plus per-profile data map)
                 uri == "/api/state" && method == Method.GET -> {
                     val store = repo.store.value
+                    val requestedProfileId = session.parameters["profileId"]?.firstOrNull()
+                        ?.takeIf { id -> store.profiles.any { it.id == id } }
+                        ?: store.activeProfileId
                     val payload = FullApiState(
                         status = getStatus(),
                         profiles = store.profiles,
                         photos = repo.allPhotos(),
                         apps = systemService.getInstalledApps(),
                         inputs = systemService.getTvInputs(store.customInputLabels),
-                        events = store.localEvents,
-                        reminders = store.localReminders,
-                        contacts = store.localContacts
+                        events = repo.eventsForProfile(requestedProfileId),
+                        reminders = repo.remindersForProfile(requestedProfileId),
+                        contacts = repo.contactsForProfile(requestedProfileId),
+                        profileData = repo.profileDataMap()
                     )
                     jsonResp(json.encodeToString(payload))
                 }
@@ -167,12 +180,14 @@ class CompanionServer(
                     jsonResp("""{"ok":true}""")
                 }
 
-                // Apple iCloud Sync
+                // Calendar & Cloud Sync (Apple iCloud + Google/Outlook/ICS Feeds strictly per profile)
                 uri == "/api/apple/sync" && method == Method.POST -> {
                     val obj = json.parseToJsonElement(readBody(session)).jsonObject
                     val profileId = obj["profileId"]?.jsonPrimitive?.content ?: repo.activeProfile().id
                     val profile = repo.store.value.profiles.find { it.id == profileId } ?: repo.activeProfile()
-                    val bundle = runBlocking { appleCloudService.sync(profile.appleCloud) }
+                    val bundle = runBlocking {
+                        appleCloudService.sync(profile.appleCloud, profile.integrations.calendarFeeds)
+                    }
                     repo.updateAppleSyncResults(
                         profileId = profile.id,
                         events = bundle.events,
@@ -184,17 +199,29 @@ class CompanionServer(
                     jsonResp("""{"ok":true,"message":"$safeMsg"}""")
                 }
 
-                // Reminders
+                // Reminders (strictly scoped to profileId)
                 uri == "/api/reminders" && method == Method.POST -> {
                     val obj = json.parseToJsonElement(readBody(session)).jsonObject
                     val title = obj["title"]?.jsonPrimitive?.content.orEmpty()
                     val due = obj["dueDate"]?.jsonPrimitive?.content.orEmpty()
-                    if (title.isNotBlank()) repo.addLocalReminder(title, due)
+                    val profileId = obj["profileId"]?.jsonPrimitive?.content
+                        ?.takeIf { it.isNotBlank() }
+                        ?: repo.activeProfile().id
+                    if (title.isNotBlank()) repo.addLocalReminder(title, due, profileId)
                     jsonResp("""{"ok":true}""")
                 }
                 uri.startsWith("/api/reminders/") && uri.endsWith("/toggle") && method == Method.POST -> {
                     val id = uri.removePrefix("/api/reminders/").removeSuffix("/toggle")
-                    repo.toggleReminder(id)
+                    val bodyStr = runCatching { readBody(session) }.getOrDefault("")
+                    val profileId = runCatching {
+                        json.parseToJsonElement(bodyStr).jsonObject["profileId"]?.jsonPrimitive?.content
+                    }.getOrNull()?.takeIf { it.isNotBlank() }
+                    repo.toggleReminder(id, profileId)
+                    jsonResp("""{"ok":true}""")
+                }
+                uri.startsWith("/api/reminders/") && method == Method.DELETE -> {
+                    val id = uri.removePrefix("/api/reminders/")
+                    repo.deleteReminder(id)
                     jsonResp("""{"ok":true}""")
                 }
 
@@ -342,7 +369,10 @@ class CompanionServer(
     }
 
     private fun jsonResp(body: String): Response =
-        cors(newFixedLengthResponse(Response.Status.OK, "application/json", body))
+        cors(newFixedLengthResponse(Response.Status.OK, "application/json", body)).apply {
+            addHeader("Cache-Control", "no-store, no-cache, must-revalidate")
+            addHeader("Pragma", "no-cache")
+        }
 
     private fun cors(resp: Response): Response = resp.apply {
         addHeader("Access-Control-Allow-Origin", "*")

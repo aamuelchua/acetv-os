@@ -1,4 +1,4 @@
-const CACHE_NAME = 'acetv-companion-v3';
+const CACHE_NAME = 'acetv-companion-v5';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

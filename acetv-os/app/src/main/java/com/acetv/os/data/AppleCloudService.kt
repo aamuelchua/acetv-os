@@ -32,13 +32,16 @@ class AppleCloudService {
 
     private val xmlMedia = "application/xml; charset=utf-8".toMediaType()
 
-    suspend fun sync(config: AppleCloudConfig): AppleSyncBundle = withContext(Dispatchers.IO) {
+    suspend fun sync(
+        config: AppleCloudConfig,
+        extraFeeds: List<CalendarFeedConfig> = emptyList()
+    ): AppleSyncBundle = withContext(Dispatchers.IO) {
         val events = mutableListOf<CalendarEvent>()
         val reminders = mutableListOf<ReminderItem>()
         val contacts = mutableListOf<ContactItem>()
         val notes = mutableListOf<String>()
 
-        // 1) WebCal (.ics) feed — works with zero credentials
+        // 1) Apple WebCal (.ics) feed — works with zero credentials
         if (config.webcalUrl.isNotBlank()) {
             val httpUrl = config.webcalUrl
                 .trim()
@@ -48,7 +51,7 @@ class AppleCloudService {
                 client.newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val ics = resp.body?.string().orEmpty()
-                        val parsed = parseIcsEvents(ics, source = "webcal")
+                        val parsed = parseIcsEvents(ics, source = "webcal", calendarLabel = "iCloud WebCal")
                         events += parsed
                         notes += "WebCal: ${parsed.size} events"
                     } else {
@@ -56,6 +59,35 @@ class AppleCloudService {
                     }
                 }
             }.onFailure { notes += "WebCal error: ${it.message}" }
+        }
+
+        // 1b) Additional per-profile calendar feeds (Google Calendar, Outlook, Family .ics, etc.)
+        for (feed in extraFeeds.filter { it.enabled && it.url.isNotBlank() }) {
+            val httpUrl = feed.url
+                .trim()
+                .replaceFirst("webcal://", "https://", ignoreCase = true)
+            val label = feed.name.ifBlank {
+                when (feed.provider.lowercase()) {
+                    "google" -> "Google Calendar"
+                    "outlook" -> "Outlook Calendar"
+                    "apple" -> "Apple Calendar"
+                    else -> "Calendar Feed"
+                }
+            }
+            val src = feed.provider.ifBlank { "ics" }.lowercase()
+            runCatching {
+                val req = Request.Builder().url(httpUrl).get().build()
+                client.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val ics = resp.body?.string().orEmpty()
+                        val parsed = parseIcsEvents(ics, source = src, calendarLabel = label)
+                        events += parsed
+                        notes += "$label: ${parsed.size}"
+                    } else {
+                        notes += "$label HTTP ${resp.code}"
+                    }
+                }
+            }.onFailure { notes += "$label error: ${it.message}" }
         }
 
         // 2) Authenticated iCloud CalDAV + CardDAV
@@ -226,7 +258,11 @@ class AppleCloudService {
         .replace("&quot;", "\"")
         .replace("&#13;", "")
 
-    private fun parseIcsEvents(ics: String, source: String): List<CalendarEvent> {
+    private fun parseIcsEvents(
+        ics: String,
+        source: String,
+        calendarLabel: String = if (source == "webcal") "iCloud WebCal" else "iCloud Calendar"
+    ): List<CalendarEvent> {
         val unfolded = ics.replace("\r\n ", "").replace("\n ", "")
         val blocks = Regex("BEGIN:VEVENT([\\s\\S]*?)END:VEVENT").findAll(unfolded)
         val nowMs = System.currentTimeMillis()
@@ -260,7 +296,7 @@ class AppleCloudService {
                 endTime = formatFriendlyDate(endMs, isAllDay),
                 location = location,
                 isAllDay = isAllDay,
-                calendarName = if (source == "webcal") "iCloud WebCal" else "iCloud Calendar",
+                calendarName = calendarLabel,
                 source = source
             )
         }.toList()

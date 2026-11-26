@@ -12,11 +12,13 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import type { FullTvState } from '../api/client';
-import type { UserProfile } from '../types';
+import type { CalendarEvent, PhotoItem, UserProfile } from '../types';
 
 interface Props {
   state: FullTvState;
   activeProfile: UserProfile;
+  events: CalendarEvent[];
+  photos: PhotoItem[];
   onActivateProfile: (id: string) => void;
   onSwitchInput: (id: string) => void;
   onCommand: (cmd: string, value?: string | number) => void;
@@ -35,6 +37,8 @@ function isFamilyProfile(p: UserProfile): boolean {
 export const DashboardTab: React.FC<Props> = ({
   state,
   activeProfile,
+  events,
+  photos,
   onActivateProfile,
   onSwitchInput,
   onCommand,
@@ -42,8 +46,8 @@ export const DashboardTab: React.FC<Props> = ({
   onOpenProfileEditor,
 }) => {
   const activePhoto =
-    state.photos.find((p) => p.id === activeProfile.wallpaperPhotoId) ||
-    state.photos[0];
+    photos.find((p) => p.id === activeProfile.wallpaperPhotoId) ||
+    photos[0];
 
   const connectedInputs = state.inputs.filter((i) => i.connected);
   const visibleInputs = connectedInputs.length > 0 ? connectedInputs : state.inputs;
@@ -199,13 +203,13 @@ export const DashboardTab: React.FC<Props> = ({
           <div className="flex items-center justify-between">
             <span className="text-sm font-semibold flex items-center gap-2">
               <Calendar className="w-4 h-4 text-white/85" />
-              Up Next
+              Up Next · {activeProfile.name}
             </span>
             <ChevronRight className="w-4 h-4 text-white/45" />
           </div>
-          {state.events.length > 0 ? (
+          {events.length > 0 ? (
             <div className="space-y-1.5">
-              {state.events.slice(0, 2).map((ev) => (
+              {events.slice(0, 2).map((ev) => (
                 <div key={ev.id} className="text-xs text-white/90 truncate">
                   {ev.title}{' '}
                   <span className="text-white/50">
@@ -216,7 +220,7 @@ export const DashboardTab: React.FC<Props> = ({
             </div>
           ) : (
             <p className="text-xs text-white/55">
-              Tap to sync Apple Calendar, Reminders &amp; Contacts to your TV.
+              Tap to connect {activeProfile.name}&apos;s Apple, Google, or Outlook calendar &amp; reminders.
             </p>
           )}
         </button>

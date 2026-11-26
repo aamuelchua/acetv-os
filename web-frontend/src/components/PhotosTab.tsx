@@ -215,6 +215,7 @@ export const PhotosTab: React.FC<Props> = ({
   const [location, setLocation] = useState('');
   const [caption, setCaption] = useState('');
   const [uploadFolder, setUploadFolder] = useState('Shared');
+  const [uploadScope, setUploadScope] = useState<'shared' | 'personal'>('shared');
   const [uploading, setUploading] = useState(false);
 
   // Per-photo inline editor state
@@ -274,7 +275,7 @@ export const PhotosTab: React.FC<Props> = ({
         location,
         folder: selectedFolder || uploadFolder || 'Shared',
         uploadedBy: activeProfile.name,
-        profileId: '',
+        profileId: uploadScope === 'personal' ? activeProfile.id : '',
         includeInScreensaver: true,
       });
       setCaption('');
@@ -414,11 +415,35 @@ export const PhotosTab: React.FC<Props> = ({
 
       {/* Upload Dropzone with Location Picker */}
       <div className="glass-panel rounded-3xl p-5 space-y-3.5">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold text-sm flex items-center gap-2">
             <Upload className="w-4 h-4 text-white/85" />
             Upload Photos as {activeProfile.name}
           </h3>
+          <div className="flex items-center gap-1 p-1 rounded-full bg-white/[0.06] border border-white/10">
+            <button
+              type="button"
+              onClick={() => setUploadScope('shared')}
+              className={`px-3 py-1 rounded-full text-[11px] font-medium transition ${
+                uploadScope === 'shared'
+                  ? 'bg-white text-slate-950'
+                  : 'text-white/70 hover:text-white'
+              }`}
+            >
+              Shared
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadScope('personal')}
+              className={`px-3 py-1 rounded-full text-[11px] font-medium transition ${
+                uploadScope === 'personal'
+                  ? 'bg-white text-slate-950'
+                  : 'text-white/70 hover:text-white'
+              }`}
+            >
+              Only {activeProfile.name}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -496,6 +521,11 @@ export const PhotosTab: React.FC<Props> = ({
                 {isWallpaper && (
                   <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white text-slate-950 flex items-center gap-1">
                     <Check className="w-3 h-3" /> Wallpaper
+                  </span>
+                )}
+                {photo.profileId && (
+                  <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full text-[10px] font-semibold bg-black/65 backdrop-blur-md text-white border border-white/20">
+                    Personal
                   </span>
                 )}
               </div>

@@ -59,7 +59,7 @@ export default function App() {
       localStorage.setItem('acetv_session_profile', fromQr);
       return fromQr;
     }
-    return localStorage.getItem('acetv_session_profile') || '';
+    return '';
   });
 
   const notify = (msg: string) => {
@@ -67,8 +67,8 @@ export default function App() {
     setTimeout(() => setToast(''), 2800);
   };
 
-  const refresh = useCallback(async () => {
-    const data = await tvApi.getState();
+  const refresh = useCallback(async (overrideProfileId?: string) => {
+    const data = await tvApi.getState(overrideProfileId || undefined);
     setState(data);
     const params = new URLSearchParams(window.location.search);
     const qrProfile = params.get('profile');
@@ -76,8 +76,14 @@ export default function App() {
       setSessionProfileId(qrProfile);
       if (data.status.activeProfileId !== qrProfile) {
         await tvApi.setActiveProfile(qrProfile, data.isDemoMode);
+        const refreshed = await tvApi.getState(qrProfile);
+        setState(refreshed);
       }
       window.history.replaceState({}, '', window.location.pathname);
+    } else {
+      // Always stay in sync with the TV's live active profile so edits apply to what's on screen
+      setSessionProfileId(data.status.activeProfileId);
+      localStorage.setItem('acetv_session_profile', data.status.activeProfileId);
     }
   }, []);
 
@@ -98,25 +104,61 @@ export default function App() {
     state.profiles.find((p) => p.id === state.status.activeProfileId) ||
     state.profiles[0];
 
+  // Strictly isolate events, reminders, contacts, and personal photos to activeProfile
+  const activeBucket = state.profileData?.[activeProfile.id];
+  const activeEvents = activeBucket
+    ? activeBucket.events
+    : activeProfile.id === state.status.activeProfileId
+      ? state.events
+      : [];
+  const activeReminders = activeBucket
+    ? activeBucket.reminders
+    : activeProfile.id === state.status.activeProfileId
+      ? state.reminders
+      : [];
+  const activeContacts = activeBucket
+    ? activeBucket.contacts
+    : activeProfile.id === state.status.activeProfileId
+      ? state.contacts
+      : [];
+  const activePhotos = state.photos.filter(
+    (p) => !p.profileId || p.profileId === activeProfile.id
+  );
+
   const handleSaveProfile = async (profile: UserProfile) => {
-    await tvApi.saveProfile(profile, state.isDemoMode);
-    await refresh();
-    notify(`Saved ${profile.name}`);
+    try {
+      await tvApi.saveProfile(profile, state.isDemoMode);
+      await refresh(profile.id);
+      notify(`Saved ${profile.name}`);
+    } catch (err) {
+      console.error('Failed to save profile:', err);
+      notify('Could not save settings — check TV connection');
+    }
   };
 
   const handleDeleteProfile = async (id: string) => {
-    await tvApi.deleteProfile(id, state.isDemoMode);
-    await refresh();
-    notify('Profile removed');
+    try {
+      await tvApi.deleteProfile(id, state.isDemoMode);
+      await refresh();
+      notify('Profile removed');
+    } catch (err) {
+      console.error('Failed to delete profile:', err);
+      notify('Could not remove profile');
+    }
   };
 
   const handleActivateProfile = async (id: string) => {
-    setSessionProfileId(id);
-    localStorage.setItem('acetv_session_profile', id);
-    await tvApi.setActiveProfile(id, state.isDemoMode);
-    await refresh();
-    const found = state.profiles.find((p) => p.id === id);
-    notify(`Switched TV to ${found?.name || 'profile'}`);
+    try {
+      setSessionProfileId(id);
+      localStorage.setItem('acetv_session_profile', id);
+      await tvApi.setActiveProfile(id, state.isDemoMode);
+      await refresh(id);
+      const found = state.profiles.find((p) => p.id === id);
+      notify(`Switched TV to ${found?.name || 'profile'}`);
+    } catch (err) {
+      console.error('Failed to switch profile:', err);
+      notify('Could not switch profile on TV');
+    }
   };
 
   const handleUploadPhotos = async (
@@ -164,12 +206,26 @@ export default function App() {
       id: `profile-${Date.now()}`,
       name: c.nickname || c.fullName.split(' ')[0],
       tvTitle: `${c.nickname || c.fullName.split(' ')[0]}'s TV`,
-      avatarEmoji: '',
+      avatarEmoji: 'person',
+      avatarPhotoUrl: '',
       accentColor: '#A78BFA',
       appleCloud: {
-        ...activeProfile.appleCloud,
+        enabled: false,
         appleId: c.email || '',
         appSpecificPassword: '',
+        webcalUrl: '',
+        syncCalendar: true,
+        syncReminders: true,
+        syncContacts: true,
+        lastSyncStatus: 'Not configured yet',
+      },
+      integrations: {
+        calendarFeeds: [],
+        pinnedNote: '',
+        homeAssistantUrl: '',
+        homeAssistantToken: '',
+        rssFeedName: '',
+        rssFeedUrl: '',
       },
     };
     await handleSaveProfile(newProfile);
@@ -201,10 +257,10 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen pb-28">
-      {/* Sticky Frosted Top Header */}
-      <header className="sticky top-0 z-30 bg-[#060913]/85 backdrop-blur-2xl border-b border-white/[0.08]">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+    <div className="min-h-[100dvh] pb-28">
+      {/* Sticky Frosted Top Header (respects iOS/Android notch & Dynamic Island safe area) */}
+      <header className="sticky top-0 z-30 pt-safe bg-[#060913]/85 backdrop-blur-2xl border-b border-white/[0.08]">
+        <div className="max-w-3xl mx-auto px-safe sm:px-6 h-16 flex items-center justify-between gap-3">
           {tab === 'profiles' ? (
             <button
               onClick={() => setTab('home')}
@@ -231,7 +287,7 @@ export default function App() {
 
           <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={refresh}
+              onClick={() => void refresh()}
               className="w-9 h-9 rounded-full glass-pill flex items-center justify-center hover:bg-white/15 transition"
               title="Refresh"
             >
@@ -264,6 +320,8 @@ export default function App() {
           <DashboardTab
             state={state}
             activeProfile={activeProfile}
+            events={activeEvents}
+            photos={activePhotos}
             onActivateProfile={handleActivateProfile}
             onSwitchInput={async (id) => {
               await tvApi.switchInput(id, state.isDemoMode);
@@ -303,7 +361,7 @@ export default function App() {
 
         {tab === 'photos' && (
           <PhotosTab
-            photos={state.photos}
+            photos={activePhotos}
             profiles={state.profiles}
             activeProfile={activeProfile}
             onUpload={handleUploadPhotos}
@@ -317,9 +375,9 @@ export default function App() {
         {tab === 'calendar' && (
           <AppleSyncTab
             activeProfile={activeProfile}
-            events={state.events}
-            reminders={state.reminders}
-            contacts={state.contacts}
+            events={activeEvents}
+            reminders={activeReminders}
+            contacts={activeContacts}
             onSaveProfile={handleSaveProfile}
             onSyncApple={async () => {
               const res = await tvApi.syncAppleCloud(activeProfile.id, state.isDemoMode);
@@ -327,13 +385,18 @@ export default function App() {
               notify(res.message);
             }}
             onAddReminder={async (title, due) => {
-              await tvApi.addLocalReminder(title, due, state.isDemoMode);
+              await tvApi.addLocalReminder(title, due, activeProfile.id, state.isDemoMode);
               await refresh();
-              notify('Reminder added');
+              notify(`Reminder added for ${activeProfile.name}`);
             }}
             onToggleReminder={async (id) => {
-              await tvApi.toggleReminder(id, state.isDemoMode);
+              await tvApi.toggleReminder(id, activeProfile.id, state.isDemoMode);
               await refresh();
+            }}
+            onDeleteReminder={async (id) => {
+              await tvApi.deleteReminder(id, activeProfile.id, state.isDemoMode);
+              await refresh();
+              notify('Reminder removed');
             }}
             onCreateProfileFromContact={handleCreateProfileFromContact}
           />

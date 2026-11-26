@@ -68,7 +68,11 @@ fun AceTvApp(
 ) {
     val store by repo.store.collectAsState()
     val activeProfile = remember(store) { repo.activeProfile() }
-    val allPhotos = remember(store) { repo.allPhotos() }
+    val profilePhotos = remember(store, activeProfile.id) { repo.photosForProfile(activeProfile.id) }
+    val profileEvents = remember(store, activeProfile.id) { repo.eventsForProfile(activeProfile.id) }
+    val profileReminders = remember(store, activeProfile.id) { repo.remindersForProfile(activeProfile.id) }
+    val profileContacts = remember(store, activeProfile.id) { repo.contactsForProfile(activeProfile.id) }
+    val profileLaunchCounts = remember(store, activeProfile.id) { repo.appLaunchCountsForProfile(activeProfile.id) }
     val palette = remember(activeProfile.themePreset, activeProfile.accentColor) {
         paletteFor(activeProfile.themePreset, activeProfile.accentColor)
     }
@@ -114,13 +118,22 @@ fun AceTvApp(
         }
     }
 
-    // Auto-refresh upcoming Apple Calendar events every 30 min when configured
-    LaunchedEffect(activeProfile.id, activeProfile.appleCloud.webcalUrl, activeProfile.appleCloud.appleId) {
+    // Auto-refresh upcoming Calendar events (Apple iCloud + extra ICS feeds) every 30 min strictly for activeProfile
+    LaunchedEffect(
+        activeProfile.id,
+        activeProfile.appleCloud.webcalUrl,
+        activeProfile.appleCloud.appleId,
+        activeProfile.integrations.calendarFeeds
+    ) {
         val cfg = activeProfile.appleCloud
-        if (cfg.webcalUrl.isNotBlank() || (cfg.appleId.isNotBlank() && cfg.appSpecificPassword.isNotBlank())) {
+        val feeds = activeProfile.integrations.calendarFeeds
+        val hasAnyCalendar = cfg.webcalUrl.isNotBlank() ||
+            (cfg.appleId.isNotBlank() && cfg.appSpecificPassword.isNotBlank()) ||
+            feeds.any { it.enabled && it.url.isNotBlank() }
+        if (hasAnyCalendar) {
             while (true) {
                 runCatching {
-                    val bundle = appleCloudService.sync(cfg)
+                    val bundle = appleCloudService.sync(cfg, feeds)
                     repo.updateAppleSyncResults(
                         profileId = activeProfile.id,
                         events = bundle.events,
@@ -140,32 +153,33 @@ fun AceTvApp(
     val watchNextItems = remember(activeProfile.id, activeProfile.pinnedAppPackages) {
         systemService.getWatchNextPrograms(favouriteSet)
     }
-    val favouriteApps = remember(activeProfile.pinnedAppPackages, store.appLaunchCounts, installedApps) {
+    val favLimit = activeProfile.favouritesColumns.coerceIn(4, 6)
+    val favouriteApps = remember(activeProfile.pinnedAppPackages, profileLaunchCounts, installedApps, favLimit) {
         val byPkg = installedApps.associateBy { it.packageName }
         val pinned = activeProfile.pinnedAppPackages.mapNotNull { byPkg[it] }
         val frequent = installedApps
             .filterNot { favouriteSet.contains(it.packageName) }
-            .sortedByDescending { store.appLaunchCounts[it.packageName] ?: 0 }
-        (pinned + frequent).take(6)
+            .sortedByDescending { profileLaunchCounts[it.packageName] ?: 0 }
+        (pinned + frequent).take(favLimit)
     }
 
-    val allAppsRows = remember(installedApps, store.appLaunchCounts) {
+    val allAppsRows = remember(installedApps, profileLaunchCounts, favouriteSet) {
         installedApps
             .sortedWith(
                 compareByDescending<InstalledApp> { favouriteSet.contains(it.packageName) }
-                    .thenByDescending { store.appLaunchCounts[it.packageName] ?: 0 }
+                    .thenByDescending { profileLaunchCounts[it.packageName] ?: 0 }
                     .thenBy { it.label.lowercase() }
             )
             .chunked(5)
     }
 
     val launchAndTrack: (String) -> Unit = { pkg ->
-        repo.recordAppLaunch(pkg)
+        repo.recordAppLaunch(pkg, activeProfile.id)
         systemService.launchApp(pkg)
     }
 
-    val wallpaperPhoto = remember(activeProfile.wallpaperPhotoId, allPhotos) {
-        allPhotos.find { it.id == activeProfile.wallpaperPhotoId } ?: allPhotos.firstOrNull()
+    val wallpaperPhoto = remember(activeProfile.wallpaperPhotoId, profilePhotos) {
+        profilePhotos.find { it.id == activeProfile.wallpaperPhotoId } ?: profilePhotos.firstOrNull()
     }
     val wallpaperModel: Any? = wallpaperPhoto?.let { repo.photoFile(it.id) ?: it.url }
     val context = LocalContext.current
@@ -201,12 +215,17 @@ fun AceTvApp(
                     modifier = Modifier.fillMaxSize()
                 )
 
+                val dim = activeProfile.wallpaperDimming.coerceIn(0f, 0.8f)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(palette.scrimTop, Color(0x14060913), palette.scrimBottom)
+                                colors = listOf(
+                                    palette.scrimTop.copy(alpha = (dim * 0.9f).coerceIn(0.05f, 0.78f)),
+                                    Color(0xFF060913).copy(alpha = (dim * 0.35f).coerceIn(0f, 0.45f)),
+                                    palette.scrimBottom.copy(alpha = (dim + 0.25f).coerceIn(0.2f, 0.88f))
+                                )
                             )
                         )
                 )
@@ -230,9 +249,9 @@ fun AceTvApp(
                         profile = activeProfile,
                         repo = repo,
                         weather = weather,
-                        events = store.localEvents,
-                        reminders = store.localReminders,
-                        contacts = store.localContacts,
+                        events = profileEvents,
+                        reminders = profileReminders,
+                        contacts = profileContacts,
                         palette = palette,
                         onOpenInputs = { onSetOverlay(ActiveOverlay.INPUTS) },
                         onOpenControlCenter = { onSetOverlay(ActiveOverlay.CONTROL_CENTER) }
@@ -266,9 +285,9 @@ fun AceTvApp(
                         profile = activeProfile,
                         repo = repo,
                         weather = weather,
-                        events = store.localEvents,
-                        reminders = store.localReminders,
-                        contacts = store.localContacts,
+                        events = profileEvents,
+                        reminders = profileReminders,
+                        contacts = profileContacts,
                         palette = palette,
                         onOpenInputs = { onSetOverlay(ActiveOverlay.INPUTS) },
                         onOpenControlCenter = { onSetOverlay(ActiveOverlay.CONTROL_CENTER) }
@@ -276,38 +295,43 @@ fun AceTvApp(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    ContinueWatchingRow(
-                        items = watchNextItems,
-                        onLaunchItem = { item ->
-                            repo.recordAppLaunch(item.packageName)
-                            systemService.launchWatchNext(item)
-                        }
-                    )
+                    if (activeProfile.showContinueWatching) {
+                        ContinueWatchingRow(
+                            items = watchNextItems,
+                            onLaunchItem = { item ->
+                                repo.recordAppLaunch(item.packageName, activeProfile.id)
+                                systemService.launchWatchNext(item)
+                            }
+                        )
+                    }
 
                     FeaturedAppsRow(
                         title = "Favourites",
                         apps = favouriteApps,
                         favouritePackages = favouriteSet,
                         systemService = systemService,
+                        columns = favLimit,
                         firstItemFocusRequester = firstFavFocus,
                         onMoveDown = { allAppsOpen = true },
                         onLaunchApp = launchAndTrack,
                         onToggleFavourite = { repo.toggleFavoriteApp(it) }
                     )
 
-                    val captionText = wallpaperPhoto?.let { wp ->
-                        listOfNotNull(
-                            wp.location.takeIf { it.isNotBlank() },
-                            wp.caption.takeIf { it.isNotBlank() && it != wp.location },
-                            wp.uploadedBy.takeIf { it.isNotBlank() && it != "ACE TV" }?.let { "Uploaded by $it" }
-                        ).joinToString(" · ")
-                    }.orEmpty()
-                    if (captionText.isNotBlank()) {
-                        Text(
-                            text = captionText,
-                            color = Color(0x99FFFFFF),
-                            fontSize = 14.sp
-                        )
+                    if (activeProfile.showPhotoCaption) {
+                        val captionText = wallpaperPhoto?.let { wp ->
+                            listOfNotNull(
+                                wp.location.takeIf { it.isNotBlank() },
+                                wp.caption.takeIf { it.isNotBlank() && it != wp.location },
+                                wp.uploadedBy.takeIf { it.isNotBlank() && it != "ACE TV" }?.let { "Uploaded by $it" }
+                            ).joinToString(" · ")
+                        }.orEmpty()
+                        if (captionText.isNotBlank()) {
+                            Text(
+                                text = captionText,
+                                color = Color(0x99FFFFFF),
+                                fontSize = 14.sp
+                            )
+                        }
                     }
                 }
             }
@@ -427,8 +451,8 @@ fun AceTvApp(
                 profiles = store.profiles,
                 activeProfile = activeProfile,
                 repo = repo,
-                events = store.localEvents,
-                reminders = store.localReminders,
+                events = profileEvents,
+                reminders = profileReminders,
                 companionUrl = companionUrl,
                 companionPaired = store.companionPaired,
                 sleepTimerMinutes = sleepTimerMinutes,
@@ -442,7 +466,10 @@ fun AceTvApp(
                 onCycleSleepTimer = onCycleSleepTimer,
                 onSyncApple = {
                     scope.launch {
-                        val bundle = appleCloudService.sync(activeProfile.appleCloud)
+                        val bundle = appleCloudService.sync(
+                            activeProfile.appleCloud,
+                            activeProfile.integrations.calendarFeeds
+                        )
                         repo.updateAppleSyncResults(
                             profileId = activeProfile.id,
                             events = bundle.events,
@@ -471,9 +498,9 @@ fun AceTvApp(
                 companionUrl = companionUrl,
                 companionPaired = store.companionPaired,
                 deviceModel = systemService.getDeviceModel(),
-                eventsCount = store.localEvents.size,
-                remindersCount = store.localReminders.size,
-                contactsCount = store.localContacts.size,
+                eventsCount = profileEvents.size,
+                remindersCount = profileReminders.size,
+                contactsCount = profileContacts.size,
                 onUpdateProfile = { repo.saveProfile(it) },
                 onStartScreensaver = {
                     onSetOverlay(ActiveOverlay.NONE)
@@ -481,7 +508,10 @@ fun AceTvApp(
                 },
                 onSyncApple = {
                     scope.launch {
-                        val bundle = appleCloudService.sync(activeProfile.appleCloud)
+                        val bundle = appleCloudService.sync(
+                            activeProfile.appleCloud,
+                            activeProfile.integrations.calendarFeeds
+                        )
                         repo.updateAppleSyncResults(
                             profileId = activeProfile.id,
                             events = bundle.events,
@@ -532,7 +562,7 @@ fun AceTvApp(
         if (screensaverActive && store.onboardingCompleted) {
             ScreensaverOverlay(
                 profile = activeProfile,
-                photos = allPhotos,
+                photos = profilePhotos,
                 repo = repo,
                 weather = weather,
                 palette = palette,

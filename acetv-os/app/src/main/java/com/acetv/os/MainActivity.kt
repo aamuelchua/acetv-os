@@ -57,7 +57,7 @@ class MainActivity : ComponentActivity() {
 
         val serverPort = 8080
         val resolvedHost = repo.store.value.companionHostOverride.ifBlank {
-            systemService.getLocalIpAddress()
+            "acetvos.local"
         }
         val companionUrl = "http://$resolvedHost:$serverPort"
 

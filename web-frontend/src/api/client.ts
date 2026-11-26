@@ -3,6 +3,7 @@ import type {
   ContactItem,
   InstalledApp,
   PhotoItem,
+  ProfileDataBucket,
   ReminderItem,
   TvInputItem,
   TvStatus,
@@ -19,6 +20,7 @@ export interface FullTvState {
   events: CalendarEvent[];
   reminders: ReminderItem[];
   contacts: ContactItem[];
+  profileData?: Record<string, ProfileDataBucket>;
   isDemoMode: boolean;
 }
 
@@ -203,14 +205,83 @@ const DEMO_STATE: FullTvState = {
       phone: '',
       birthday: 'Nov 20',
       source: 'local',
+      profileId: 'default-primary',
     },
   ],
+  profileData: {
+    'default-primary': {
+      events: [
+        {
+          id: 'demo-ev-1',
+          title: 'Family Dinner',
+          startTime: '19:30',
+          endTime: '21:00',
+          location: 'Home',
+          isAllDay: false,
+          calendarName: 'Personal',
+          source: 'local',
+          profileId: 'default-primary',
+        },
+        {
+          id: 'demo-ev-2',
+          title: 'Movie Night — Dune: Part Two',
+          startTime: '21:15',
+          endTime: '23:45',
+          location: 'Living Room',
+          isAllDay: false,
+          calendarName: 'Home',
+          source: 'local',
+          profileId: 'default-primary',
+        },
+      ],
+      reminders: [
+        {
+          id: 'demo-rem-1',
+          title: 'Upload family vacation photos to TV screensaver',
+          dueDate: 'Today',
+          completed: false,
+          listName: 'Home',
+          priority: 1,
+          source: 'local',
+          profileId: 'default-primary',
+        },
+        {
+          id: 'demo-rem-2',
+          title: 'Connect iCloud Calendar & Contacts',
+          dueDate: 'Today',
+          completed: false,
+          listName: 'ACE TV',
+          priority: 2,
+          source: 'local',
+          profileId: 'default-primary',
+        },
+      ],
+      contacts: [
+        {
+          id: 'demo-c-1',
+          fullName: 'John Doe',
+          nickname: 'John',
+          email: 'john@icloud.com',
+          phone: '',
+          birthday: 'Nov 20',
+          source: 'local',
+          profileId: 'default-primary',
+        },
+      ],
+    },
+    'profile-guest': {
+      events: [],
+      reminders: [],
+      contacts: [],
+    },
+  },
 };
 
 let demoStore: FullTvState = structuredClone(DEMO_STATE);
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
+    cache: 'no-store',
     ...init,
     headers: {
       ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
@@ -224,12 +295,20 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const tvApi = {
-  async getState(): Promise<FullTvState> {
+  async getState(profileId?: string): Promise<FullTvState> {
     try {
-      const data = await apiFetch<Omit<FullTvState, 'isDemoMode'>>('/api/state');
+      const qs = profileId ? `?profileId=${encodeURIComponent(profileId)}` : '';
+      const data = await apiFetch<Omit<FullTvState, 'isDemoMode'>>(`/api/state${qs}`);
       return { ...data, isDemoMode: false };
     } catch {
-      return structuredClone(demoStore);
+      const pid = profileId || demoStore.status.activeProfileId;
+      const bucket = demoStore.profileData?.[pid] || { events: [], reminders: [], contacts: [] };
+      return structuredClone({
+        ...demoStore,
+        events: bucket.events,
+        reminders: bucket.reminders,
+        contacts: bucket.contacts,
+      });
     }
   },
 
@@ -420,9 +499,16 @@ export const tvApi = {
     return apiFetch('/api/apple/sync', { method: 'POST', body: JSON.stringify({ profileId }) });
   },
 
-  async addLocalReminder(title: string, dueDate: string, isDemo: boolean): Promise<void> {
+  async addLocalReminder(
+    title: string,
+    dueDate: string,
+    profileId: string,
+    isDemo: boolean
+  ): Promise<void> {
     if (isDemo) {
-      demoStore.reminders.unshift({
+      if (!demoStore.profileData) demoStore.profileData = {};
+      const bucket = demoStore.profileData[profileId] || { events: [], reminders: [], contacts: [] };
+      bucket.reminders.unshift({
         id: `rem-${Date.now()}`,
         title,
         dueDate: dueDate || 'Today',
@@ -430,19 +516,39 @@ export const tvApi = {
         listName: 'ACE TV',
         priority: 1,
         source: 'local',
+        profileId,
       });
+      demoStore.profileData[profileId] = bucket;
       return;
     }
-    await apiFetch('/api/reminders', { method: 'POST', body: JSON.stringify({ title, dueDate }) });
+    await apiFetch('/api/reminders', {
+      method: 'POST',
+      body: JSON.stringify({ title, dueDate, profileId }),
+    });
   },
 
-  async toggleReminder(id: string, isDemo: boolean): Promise<void> {
+  async toggleReminder(id: string, profileId: string, isDemo: boolean): Promise<void> {
     if (isDemo) {
-      const r = demoStore.reminders.find((x) => x.id === id);
+      const bucket = demoStore.profileData?.[profileId];
+      const r = bucket?.reminders.find((x) => x.id === id);
       if (r) r.completed = !r.completed;
       return;
     }
-    await apiFetch(`/api/reminders/${encodeURIComponent(id)}/toggle`, { method: 'POST' });
+    await apiFetch(`/api/reminders/${encodeURIComponent(id)}/toggle`, {
+      method: 'POST',
+      body: JSON.stringify({ profileId }),
+    });
+  },
+
+  async deleteReminder(id: string, profileId: string, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      const bucket = demoStore.profileData?.[profileId];
+      if (bucket) {
+        bucket.reminders = bucket.reminders.filter((x) => x.id !== id);
+      }
+      return;
+    }
+    await apiFetch(`/api/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 
   async launchApp(packageName: string, isDemo: boolean): Promise<void> {

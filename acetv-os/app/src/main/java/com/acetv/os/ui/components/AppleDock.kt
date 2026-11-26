@@ -187,6 +187,7 @@ fun FeaturedAppsRow(
     apps: List<InstalledApp>,
     favouritePackages: Set<String>,
     systemService: TvSystemService,
+    columns: Int = 6,
     firstItemFocusRequester: FocusRequester? = null,
     onAnyFocused: () -> Unit = {},
     onMoveDown: (() -> Unit)? = null,
@@ -194,7 +195,8 @@ fun FeaturedAppsRow(
     onToggleFavourite: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val items = apps.take(6)
+    val colCount = columns.coerceIn(4, 6)
+    val items = apps.take(colCount)
     if (items.isEmpty()) return
 
     Column(
@@ -216,7 +218,7 @@ fun FeaturedAppsRow(
                     app = app,
                     isFavourite = favouritePackages.contains(app.packageName),
                     systemService = systemService,
-                    compact = true,
+                    compact = colCount >= 5,
                     focusRequester = if (idx == 0) firstItemFocusRequester else null,
                     onFocused = onAnyFocused,
                     onDpadDown = onMoveDown,
@@ -225,7 +227,7 @@ fun FeaturedAppsRow(
                     modifier = Modifier.weight(1f)
                 )
             }
-            repeat((6 - items.size).coerceAtLeast(0)) {
+            repeat((colCount - items.size).coerceAtLeast(0)) {
                 Spacer(modifier = Modifier.weight(1f))
             }
         }
