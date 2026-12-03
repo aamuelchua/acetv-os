@@ -57,6 +57,7 @@ fun AceTvApp(
     weatherService: WeatherService,
     appleCloudService: AppleCloudService,
     systemService: TvSystemService,
+    sonyAudioService: SonyAudioService,
     companionUrl: String,
     screensaverActive: Boolean,
     sleepTimerMinutes: Int,
@@ -64,7 +65,8 @@ fun AceTvApp(
     onSetScreensaver: (Boolean) -> Unit,
     onSetOverlay: (ActiveOverlay) -> Unit,
     onCycleSleepTimer: () -> Unit,
-    onWeatherUpdated: (WeatherData) -> Unit
+    onWeatherUpdated: (WeatherData) -> Unit,
+    onNowPlayingUpdated: (NowPlayingInfo) -> Unit
 ) {
     val store by repo.store.collectAsState()
     val activeProfile = remember(store) { repo.activeProfile() }
@@ -87,8 +89,31 @@ fun AceTvApp(
     var weather by remember {
         mutableStateOf(WeatherData(city = activeProfile.weatherCity, unit = activeProfile.temperatureUnit))
     }
+    var nowPlaying by remember { mutableStateOf(NowPlayingInfo()) }
     val installedApps = remember { systemService.getInstalledApps() }
     val tvInputs = remember(store.customInputLabels) { systemService.getTvInputs(store.customInputLabels) }
+
+    // Poll Sony HT-A9 Home Speaker over LAN for live AirPlay / Cast / Spotify playback
+    // and automatically launch the 4K Photo Slideshow when music starts playing!
+    LaunchedEffect(Unit) {
+        sonyAudioService.resolveSpeakerHost()
+        var wasPlaying = false
+        while (true) {
+            val info = sonyAudioService.pollNowPlaying()
+            nowPlaying = info
+            onNowPlayingUpdated(info)
+            if (info.isPlaying && !wasPlaying &&
+                activeProfile.autoSlideshowOnMusic &&
+                store.onboardingCompleted &&
+                activeOverlay == ActiveOverlay.NONE &&
+                !screensaverActive
+            ) {
+                onSetScreensaver(true)
+            }
+            wasPlaying = info.isPlaying
+            delay(3_000L)
+        }
+    }
 
     // Guarantee crisp focus when switching between Home Favourites and All Apps Drawer or closing overlays
     LaunchedEffect(activeOverlay, screensaverActive, allAppsOpen, store.onboardingCompleted) {
@@ -295,6 +320,17 @@ fun AceTvApp(
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    if (activeProfile.nowPlayingStyle != NowPlayingStyle.HIDDEN &&
+                        nowPlaying.title.isNotBlank() &&
+                        (nowPlaying.isPlaying || nowPlaying.isPaused)
+                    ) {
+                        NowPlayingGlassCard(
+                            nowPlaying = nowPlaying,
+                            style = activeProfile.nowPlayingStyle,
+                            palette = palette
+                        )
+                    }
+
                     if (activeProfile.showContinueWatching) {
                         ContinueWatchingRow(
                             items = watchNextItems,
@@ -565,6 +601,7 @@ fun AceTvApp(
                 photos = profilePhotos,
                 repo = repo,
                 weather = weather,
+                nowPlaying = nowPlaying,
                 palette = palette,
                 onWake = { onSetScreensaver(false) }
             )

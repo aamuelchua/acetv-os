@@ -57,6 +57,7 @@ fun ScreensaverOverlay(
     photos: List<PhotoItem>,
     repo: ProfileRepository,
     weather: WeatherData,
+    nowPlaying: NowPlayingInfo = NowPlayingInfo(),
     palette: AceGlassPalette,
     onWake: () -> Unit
 ) {
@@ -174,34 +175,362 @@ fun ScreensaverOverlay(
             }
         }
 
-        if (currentPhoto != null) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(48.dp)
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(48.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            if (profile.nowPlayingStyle != NowPlayingStyle.HIDDEN &&
+                nowPlaying.title.isNotBlank() &&
+                (nowPlaying.isPlaying || nowPlaying.isPaused)
             ) {
-                val primaryMeta = currentPhoto.location.ifBlank { currentPhoto.caption }
-                if (primaryMeta.isNotBlank()) {
-                    Text(
-                        text = primaryMeta,
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                val secondaryMeta = listOfNotNull(
-                    currentPhoto.caption.takeIf { it.isNotBlank() && it != primaryMeta },
-                    currentPhoto.uploadedBy.takeIf { it.isNotBlank() && it != "ACE TV" }?.let { "Uploaded by $it" }
-                ).joinToString(" · ")
-                if (secondaryMeta.isNotBlank()) {
-                    Text(
-                        text = secondaryMeta,
-                        color = Color(0xBBFFFFFF),
-                        fontSize = 14.sp
-                    )
+                NowPlayingGlassCard(
+                    nowPlaying = nowPlaying,
+                    style = profile.nowPlayingStyle,
+                    palette = palette
+                )
+            }
+
+            if (currentPhoto != null) {
+                Column {
+                    val primaryMeta = currentPhoto.location.ifBlank { currentPhoto.caption }
+                    if (primaryMeta.isNotBlank()) {
+                        Text(
+                            text = primaryMeta,
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    val secondaryMeta = listOfNotNull(
+                        currentPhoto.caption.takeIf { it.isNotBlank() && it != primaryMeta },
+                        currentPhoto.uploadedBy.takeIf { it.isNotBlank() && it != "ACE TV" }?.let { "Uploaded by $it" }
+                    ).joinToString(" · ")
+                    if (secondaryMeta.isNotBlank()) {
+                        Text(
+                            text = secondaryMeta,
+                            color = Color(0xBBFFFFFF),
+                            fontSize = 14.sp
+                        )
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun NowPlayingGlassCard(
+    nowPlaying: NowPlayingInfo,
+    style: NowPlayingStyle = NowPlayingStyle.COMPACT_PILL,
+    palette: AceGlassPalette,
+    modifier: Modifier = Modifier
+) {
+    if (style == NowPlayingStyle.HIDDEN) return
+
+    val eqTransition = rememberInfiniteTransition(label = "eq")
+    val bar1 by eqTransition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "eq1"
+    )
+    val bar2 by eqTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 0.30f,
+        animationSpec = infiniteRepeatable(tween(560, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "eq2"
+    )
+    val bar3 by eqTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(380, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "eq3"
+    )
+
+    val subLine = listOf(nowPlaying.artist, nowPlaying.album)
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+
+    when (style) {
+        // 1) MINIMALIST TEXT — Zero box, whisper-thin single line with live equalizer
+        NowPlayingStyle.MINIMAL_TEXT -> {
+            Row(
+                modifier = modifier,
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                NowPlayingEqIndicator(nowPlaying.isPlaying, bar1, bar2, bar3, heightDp = 12)
+                val line = listOf(nowPlaying.title, nowPlaying.artist)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                Text(
+                    text = line,
+                    color = Color(0xF0FFFFFF),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 420.dp)
+                )
+            }
+        }
+
+        // 2) COMPACT GLASS PILL — Slim pill with tiny circular album art + title
+        NowPlayingStyle.COMPACT_PILL -> {
+            val shape = RoundedCornerShape(50.dp)
+            Row(
+                modifier = modifier
+                    .widthIn(max = 360.dp)
+                    .clip(shape)
+                    .background(Color(0x9E080D18))
+                    .border(1.dp, Color(0x2BFFFFFF), shape)
+                    .padding(start = 7.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x24FFFFFF))
+                ) {
+                    if (nowPlaying.artworkUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = nowPlaying.artworkUrl,
+                            contentDescription = nowPlaying.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                NowPlayingEqIndicator(nowPlaying.isPlaying, bar1, bar2, bar3, heightDp = 11)
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = nowPlaying.title,
+                        color = Color.White,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (nowPlaying.artist.isNotBlank()) {
+                        Text(
+                            text = nowPlaying.artist,
+                            color = Color(0xAAFFFFFF),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3) FLOATING GLASS CARD — Balanced medium card with artwork, source & volume
+        NowPlayingStyle.FLOATING_CARD -> {
+            val shape = RoundedCornerShape(20.dp)
+            Row(
+                modifier = modifier
+                    .widthIn(min = 280.dp, max = 380.dp)
+                    .clip(shape)
+                    .background(Color(0xB8090E1B))
+                    .border(1.dp, Color(0x2EFFFFFF), shape)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0x24FFFFFF))
+                        .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(12.dp))
+                ) {
+                    if (nowPlaying.artworkUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = nowPlaying.artworkUrl,
+                            contentDescription = nowPlaying.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        NowPlayingEqIndicator(nowPlaying.isPlaying, bar1, bar2, bar3, heightDp = 11)
+                        val volText = if (nowPlaying.volume >= 0) {
+                            if (nowPlaying.muted) " · Muted" else " · Vol ${nowPlaying.volume}"
+                        } else ""
+                        Text(
+                            text = "${nowPlaying.sourceLabel}$volText",
+                            color = Color(0xAAFFFFFF),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = nowPlaying.title,
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (subLine.isNotBlank()) {
+                        Text(
+                            text = subLine,
+                            color = palette.textSecondary.copy(alpha = 0.82f),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4) ALBUM ART SHOWCASE — Hero artwork + typography for music-first listening
+        NowPlayingStyle.VINYL_ART -> {
+            val shape = RoundedCornerShape(26.dp)
+            Row(
+                modifier = modifier
+                    .widthIn(min = 360.dp, max = 500.dp)
+                    .clip(shape)
+                    .background(Color(0xCC080D1A))
+                    .border(1.dp, Color(0x38FFFFFF), shape)
+                    .padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(96.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0x24FFFFFF))
+                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+                ) {
+                    if (nowPlaying.artworkUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = nowPlaying.artworkUrl,
+                            contentDescription = nowPlaying.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.MusicNote,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        NowPlayingEqIndicator(nowPlaying.isPlaying, bar1, bar2, bar3, heightDp = 13)
+                        val volText = if (nowPlaying.volume >= 0) {
+                            if (nowPlaying.muted) " · Muted" else " · Vol ${nowPlaying.volume}"
+                        } else ""
+                        Text(
+                            text = "${nowPlaying.sourceLabel} · ${nowPlaying.speakerName}$volText",
+                            color = Color(0xB8FFFFFF),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = nowPlaying.title,
+                        color = Color.White,
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (subLine.isNotBlank()) {
+                        Text(
+                            text = subLine,
+                            color = palette.textSecondary.copy(alpha = 0.88f),
+                            fontSize = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        NowPlayingStyle.HIDDEN -> Unit
+    }
+}
+
+@Composable
+private fun NowPlayingEqIndicator(
+    isPlaying: Boolean,
+    bar1: Float,
+    bar2: Float,
+    bar3: Float,
+    heightDp: Int
+) {
+    if (isPlaying) {
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.height(heightDp.dp)
+        ) {
+            listOf(bar1, bar2, bar3).forEach { frac ->
+                Box(
+                    modifier = Modifier
+                        .width(2.5.dp)
+                        .fillMaxHeight(frac)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFF38BDF8))
+                )
+            }
+        }
+    } else {
+        Icon(
+            imageVector = Icons.Outlined.Pause,
+            contentDescription = null,
+            tint = Color(0xAAFFFFFF),
+            modifier = Modifier.size((heightDp + 1).dp)
+        )
     }
 }
 

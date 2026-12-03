@@ -20,6 +20,7 @@ import type {
   ClockSize,
   ClockStyle,
   GlassIntensity,
+  NowPlayingStyle,
   ThemePreset,
   UserProfile,
 } from '../types';
@@ -54,6 +55,14 @@ const GLASS_INTENSITIES: Array<{ id: GlassIntensity; label: string }> = [
   { id: 'CLEAR', label: 'Clear Glass' },
   { id: 'FROSTED', label: 'Frosted Liquid' },
   { id: 'SOLID_DARK', label: 'Solid Dark' },
+];
+
+const NOW_PLAYING_STYLES: Array<{ id: NowPlayingStyle; name: string; desc: string }> = [
+  { id: 'MINIMAL_TEXT', name: 'Minimalist Text', desc: 'Single floating line, no box' },
+  { id: 'COMPACT_PILL', name: 'Compact Pill', desc: 'Slim pill with tiny artwork' },
+  { id: 'FLOATING_CARD', name: 'Glass Card', desc: 'Medium card with source & vol' },
+  { id: 'VINYL_ART', name: 'Album Showcase', desc: 'Large hero cover artwork' },
+  { id: 'HIDDEN', name: 'Hidden', desc: 'Music only, zero overlay' },
 ];
 
 const THEME_OPTIONS: Array<{ id: ThemePreset; name: string; swatch: string }> = [
@@ -610,6 +619,36 @@ export const ProfilesTab: React.FC<Props> = ({
           )}
         </div>
 
+        {/* AirPlay & Music Now Playing Style */}
+        <div className="space-y-2.5 pt-2 border-t border-white/10">
+          <div className="flex items-center justify-between">
+            <div className="text-xs font-semibold text-white/75 uppercase tracking-wider">
+              AirPlay &amp; Music Now Playing Style
+            </div>
+            <span className="text-[11px] text-white/45">Home &amp; Slideshow</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {NOW_PLAYING_STYLES.map((opt) => {
+              const active = (draft.nowPlayingStyle || 'COMPACT_PILL') === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => applyImmediate({ nowPlayingStyle: opt.id })}
+                  className={`p-3 rounded-2xl border text-left transition space-y-1 ${
+                    active
+                      ? 'bg-white/15 border-white'
+                      : 'bg-white/[0.04] border-white/10 hover:bg-white/[0.08]'
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-white">{opt.name}</div>
+                  <div className="text-[11px] text-white/55 leading-snug">{opt.desc}</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Modular Complications & Display Toggles */}
         <div className="space-y-2.5">
           <div className="text-xs font-semibold text-white/75 uppercase tracking-wider">
@@ -629,6 +668,7 @@ export const ProfilesTab: React.FC<Props> = ({
               { key: 'showPhotoCaption', label: 'Wallpaper Location Caption', fallback: true },
               { key: 'screensaverKenBurns', label: 'Screensaver Motion', fallback: true },
               { key: 'screensaverShowClock', label: 'Clock on Screensaver', fallback: true },
+              { key: 'autoSlideshowOnMusic', label: 'Auto-Slideshow on Music', fallback: true },
             ].map(({ key, label, fallback }) => {
               const raw = (draft as any)[key];
               const val = raw === undefined ? fallback : Boolean(raw);

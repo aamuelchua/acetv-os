@@ -14,6 +14,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.acetv.os.data.*
+import com.acetv.os.model.NowPlayingInfo
 import com.acetv.os.model.TvStatus
 import com.acetv.os.model.WeatherData
 import com.acetv.os.server.CompanionServer
@@ -26,12 +27,14 @@ class MainActivity : ComponentActivity() {
     private lateinit var weatherService: WeatherService
     private lateinit var appleCloudService: AppleCloudService
     private lateinit var systemService: TvSystemService
+    private lateinit var sonyAudioService: SonyAudioService
     private var server: CompanionServer? = null
 
     private val screensaverActive = mutableStateOf(false)
     private val activeOverlay = mutableStateOf(ActiveOverlay.NONE)
     private val sleepTimerMinutes = mutableIntStateOf(0)
     private val latestWeather = mutableStateOf(WeatherData())
+    private val latestNowPlaying = mutableStateOf(NowPlayingInfo())
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val idleRunnable = Runnable { screensaverActive.value = true }
@@ -49,6 +52,7 @@ class MainActivity : ComponentActivity() {
         weatherService = WeatherService()
         appleCloudService = AppleCloudService()
         systemService = TvSystemService(applicationContext)
+        sonyAudioService = SonyAudioService()
 
         val intentHostOverride = intent?.getStringExtra("companion_host").orEmpty().trim()
         if (intentHostOverride.isNotEmpty()) {
@@ -66,6 +70,8 @@ class MainActivity : ComponentActivity() {
             repo = repo,
             systemService = systemService,
             appleCloudService = appleCloudService,
+            sonyAudioService = sonyAudioService,
+            getNowPlaying = { latestNowPlaying.value },
             getStatus = {
                 val w = latestWeather.value
                 TvStatus(
@@ -96,6 +102,7 @@ class MainActivity : ComponentActivity() {
                 weatherService = weatherService,
                 appleCloudService = appleCloudService,
                 systemService = systemService,
+                sonyAudioService = sonyAudioService,
                 companionUrl = companionUrl,
                 screensaverActive = screensaverActive.value,
                 sleepTimerMinutes = sleepTimerMinutes.intValue,
@@ -117,7 +124,8 @@ class MainActivity : ComponentActivity() {
                     }
                     setSleepTimer(next)
                 },
-                onWeatherUpdated = { latestWeather.value = it }
+                onWeatherUpdated = { latestWeather.value = it },
+                onNowPlayingUpdated = { latestNowPlaying.value = it }
             )
         }
     }

@@ -5,6 +5,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import com.acetv.os.data.AppleCloudService
 import com.acetv.os.data.ProfileRepository
+import com.acetv.os.data.SonyAudioService
 import com.acetv.os.data.TvSystemService
 import com.acetv.os.model.*
 import fi.iki.elonen.NanoHTTPD
@@ -21,6 +22,8 @@ class CompanionServer(
     private val repo: ProfileRepository,
     private val systemService: TvSystemService,
     private val appleCloudService: AppleCloudService,
+    private val sonyAudioService: SonyAudioService,
+    private val getNowPlaying: () -> NowPlayingInfo,
     private val getStatus: () -> TvStatus,
     private val onRemoteCommand: (String, String?) -> Unit,
     val port: Int = 8080
@@ -118,7 +121,8 @@ class CompanionServer(
                         events = repo.eventsForProfile(requestedProfileId),
                         reminders = repo.remindersForProfile(requestedProfileId),
                         contacts = repo.contactsForProfile(requestedProfileId),
-                        profileData = repo.profileDataMap()
+                        profileData = repo.profileDataMap(),
+                        nowPlaying = getNowPlaying()
                     )
                     jsonResp(json.encodeToString(payload))
                 }
@@ -261,6 +265,25 @@ class CompanionServer(
                 uri == "/api/reset" && method == Method.POST -> {
                     repo.resetAll()
                     jsonResp("""{"ok":true}""")
+                }
+
+                // Sony HT-A9 Home Speaker Controls
+                uri == "/api/speaker/control" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val action = obj["action"]?.jsonPrimitive?.content.orEmpty().uppercase()
+                    val cur = getNowPlaying()
+                    val ok = runBlocking {
+                        when (action) {
+                            "PAUSE" -> sonyAudioService.togglePause(cur.isPaused)
+                            "NEXT" -> sonyAudioService.nextTrack()
+                            "PREV" -> sonyAudioService.previousTrack()
+                            "VOL_UP" -> sonyAudioService.adjustVolume(2)
+                            "VOL_DOWN" -> sonyAudioService.adjustVolume(-2)
+                            "MUTE" -> sonyAudioService.toggleMute(cur.muted)
+                            else -> false
+                        }
+                    }
+                    jsonResp("""{"ok":$ok}""")
                 }
 
                 // Remote Commands

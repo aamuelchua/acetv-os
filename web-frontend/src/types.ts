@@ -11,6 +11,12 @@ export type LayoutStyle =
 export type ClockStyle = 'ULTRA_LIGHT' | 'CLASSIC' | 'BOLD_MODERN' | 'ROUNDED_DIGITAL';
 export type ClockSize = 'COMPACT' | 'MEDIUM' | 'LARGE';
 export type GlassIntensity = 'CLEAR' | 'FROSTED' | 'SOLID_DARK';
+export type NowPlayingStyle =
+  | 'MINIMAL_TEXT'
+  | 'COMPACT_PILL'
+  | 'FLOATING_CARD'
+  | 'VINYL_ART'
+  | 'HIDDEN';
 
 export type ThemePreset =
   | 'LIQUID_GLASS_DARK'
@@ -82,6 +88,8 @@ export interface UserProfile {
   screensaverIntervalSeconds: number;
   screensaverKenBurns: boolean;
   screensaverShowClock: boolean;
+  nowPlayingStyle?: NowPlayingStyle;
+  autoSlideshowOnMusic?: boolean;
   pinnedAppPackages: string[];
   appleCloud: AppleCloudConfig;
   integrations?: ProfileIntegrations;
@@ -153,6 +161,21 @@ export interface TvInputItem {
   customLabel: string;
   type: string;
   connected: boolean;
+}
+
+export interface NowPlayingInfo {
+  speakerConnected: boolean;
+  isPlaying: boolean;
+  isPaused: boolean;
+  title: string;
+  artist: string;
+  album: string;
+  artworkUrl: string;
+  source: string;
+  sourceLabel: string;
+  speakerName: string;
+  volume: number;
+  muted: boolean;
 }
 
 export interface TvStatus {

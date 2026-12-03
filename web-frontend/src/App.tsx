@@ -332,6 +332,10 @@ export default function App() {
               await refresh();
               notify(`Sent ${cmd.toLowerCase().replace(/_/g, ' ')}`);
             }}
+            onSpeakerControl={async (action) => {
+              await tvApi.controlSpeaker(action, state.isDemoMode);
+              setTimeout(() => void refresh(), 350);
+            }}
             onOpenCalendar={() => setTab('calendar')}
             onOpenProfileEditor={() => setTab('profiles')}
           />

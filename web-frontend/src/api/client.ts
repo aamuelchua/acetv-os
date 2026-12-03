@@ -2,6 +2,7 @@ import type {
   CalendarEvent,
   ContactItem,
   InstalledApp,
+  NowPlayingInfo,
   PhotoItem,
   ProfileDataBucket,
   ReminderItem,
@@ -21,6 +22,7 @@ export interface FullTvState {
   reminders: ReminderItem[];
   contacts: ContactItem[];
   profileData?: Record<string, ProfileDataBucket>;
+  nowPlaying?: NowPlayingInfo;
   isDemoMode: boolean;
 }
 
@@ -589,6 +591,17 @@ export const tvApi = {
       return;
     }
     await apiFetch('/api/reset', { method: 'POST', body: '{}' });
+  },
+
+  async controlSpeaker(
+    action: 'PAUSE' | 'NEXT' | 'PREV' | 'VOL_UP' | 'VOL_DOWN' | 'MUTE',
+    isDemo?: boolean
+  ): Promise<void> {
+    if (isDemo) return;
+    await apiFetch('/api/speaker/control', {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    });
   },
 
   async sendRemoteCommand(command: string, value?: string | number, isDemo?: boolean): Promise<void> {

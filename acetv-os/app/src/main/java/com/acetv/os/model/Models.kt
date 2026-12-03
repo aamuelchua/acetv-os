@@ -37,6 +37,15 @@ enum class GlassIntensity {
 }
 
 @Serializable
+enum class NowPlayingStyle {
+    MINIMAL_TEXT,
+    COMPACT_PILL,
+    FLOATING_CARD,
+    VINYL_ART,
+    HIDDEN
+}
+
+@Serializable
 enum class ThemePreset {
     LIQUID_GLASS_DARK,
     LIQUID_GLASS_LIGHT,
@@ -112,6 +121,8 @@ data class UserProfile(
     val screensaverIntervalSeconds: Int = 20,
     val screensaverKenBurns: Boolean = true,
     val screensaverShowClock: Boolean = true,
+    val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.COMPACT_PILL,
+    val autoSlideshowOnMusic: Boolean = true,
     val pinnedAppPackages: List<String> = emptyList(),
     val appleCloud: AppleCloudConfig = AppleCloudConfig(),
     val integrations: ProfileIntegrations = ProfileIntegrations()
@@ -265,6 +276,22 @@ data class PersistedStore(
 )
 
 @Serializable
+data class NowPlayingInfo(
+    val speakerConnected: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isPaused: Boolean = false,
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val artworkUrl: String = "",
+    val source: String = "",
+    val sourceLabel: String = "AirPlay",
+    val speakerName: String = "Home Speaker (HT-A9)",
+    val volume: Int = -1,
+    val muted: Boolean = false
+)
+
+@Serializable
 data class FullApiState(
     val status: TvStatus,
     val profiles: List<UserProfile>,
@@ -274,7 +301,8 @@ data class FullApiState(
     val events: List<CalendarEvent>,
     val reminders: List<ReminderItem>,
     val contacts: List<ContactItem>,
-    val profileData: Map<String, ProfileDataBucket> = emptyMap()
+    val profileData: Map<String, ProfileDataBucket> = emptyMap(),
+    val nowPlaying: NowPlayingInfo = NowPlayingInfo()
 )
 
 @Serializable

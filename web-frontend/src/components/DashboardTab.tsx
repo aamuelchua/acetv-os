@@ -10,6 +10,13 @@ import {
   Calendar,
   SlidersHorizontal,
   ChevronRight,
+  Music,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { FullTvState } from '../api/client';
 import type { CalendarEvent, PhotoItem, UserProfile } from '../types';
@@ -22,6 +29,7 @@ interface Props {
   onActivateProfile: (id: string) => void;
   onSwitchInput: (id: string) => void;
   onCommand: (cmd: string, value?: string | number) => void;
+  onSpeakerControl: (action: 'PAUSE' | 'NEXT' | 'PREV' | 'VOL_UP' | 'VOL_DOWN' | 'MUTE') => void;
   onOpenCalendar: () => void;
   onOpenProfileEditor: () => void;
 }
@@ -42,9 +50,12 @@ export const DashboardTab: React.FC<Props> = ({
   onActivateProfile,
   onSwitchInput,
   onCommand,
+  onSpeakerControl,
   onOpenCalendar,
   onOpenProfileEditor,
 }) => {
+  const np = state.nowPlaying;
+  const showNowPlaying = Boolean(np && np.title && (np.isPlaying || np.isPaused));
   const activePhoto =
     photos.find((p) => p.id === activeProfile.wallpaperPhotoId) ||
     photos[0];
@@ -140,6 +151,81 @@ export const DashboardTab: React.FC<Props> = ({
           </div>
         </div>
       </div>
+
+      {/* Live Home Speaker (Sony HT-A9) Now Playing Card */}
+      {showNowPlaying && np && (
+        <div className="glass-panel rounded-3xl p-4 sm:p-5 flex flex-col gap-3.5">
+          <div className="flex items-center gap-3.5">
+            <div className="w-14 h-14 rounded-2xl bg-white/10 border border-white/15 overflow-hidden flex items-center justify-center shrink-0">
+              {np.artworkUrl ? (
+                <img src={np.artworkUrl} alt={np.title} className="w-full h-full object-cover" />
+              ) : (
+                <Music className="w-6 h-6 text-white/80" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] text-sky-300 font-medium truncate">
+                {np.sourceLabel} · {np.speakerName}
+                {np.volume >= 0 ? (np.muted ? ' · Muted' : ` · Vol ${np.volume}`) : ''}
+              </div>
+              <div className="text-sm font-semibold text-white truncate">{np.title}</div>
+              {(np.artist || np.album) && (
+                <div className="text-xs text-white/60 truncate">
+                  {[np.artist, np.album].filter(Boolean).join(' · ')}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => onSpeakerControl('PREV')}
+                className="p-2 rounded-full glass-pill hover:bg-white/20 transition"
+                title="Previous track"
+              >
+                <SkipBack className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => onSpeakerControl('PAUSE')}
+                className="px-4 py-2 rounded-full bg-white text-slate-950 font-semibold text-xs flex items-center gap-1.5"
+                title={np.isPaused ? 'Resume' : 'Pause'}
+              >
+                {np.isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                {np.isPaused ? 'Play' : 'Pause'}
+              </button>
+              <button
+                onClick={() => onSpeakerControl('NEXT')}
+                className="p-2 rounded-full glass-pill hover:bg-white/20 transition"
+                title="Next track"
+              >
+                <SkipForward className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => onSpeakerControl('MUTE')}
+                className="p-2 rounded-full glass-pill hover:bg-white/20 transition"
+                title="Mute speaker"
+              >
+                {np.muted ? <VolumeX className="w-4 h-4 text-rose-300" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+              <button
+                onClick={() => onSpeakerControl('VOL_DOWN')}
+                className="px-2.5 py-1.5 rounded-full glass-pill hover:bg-white/20 text-xs font-semibold"
+              >
+                −
+              </button>
+              <button
+                onClick={() => onSpeakerControl('VOL_UP')}
+                className="px-2.5 py-1.5 rounded-full glass-pill hover:bg-white/20 text-xs font-semibold"
+              >
+                +
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Horizontal Who's Watching Strip (mirrors TV Control Center!) */}
       <div className="glass-panel rounded-3xl p-5 space-y-3.5">

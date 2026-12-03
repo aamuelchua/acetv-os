@@ -364,6 +364,30 @@ fun SettingsOverlay(
                                 )
 
                                 SettingsActionRow(
+                                    title = "Music Now Playing Style",
+                                    value = when (profile.nowPlayingStyle) {
+                                        NowPlayingStyle.MINIMAL_TEXT -> "Minimalist Text"
+                                        NowPlayingStyle.COMPACT_PILL -> "Compact Pill"
+                                        NowPlayingStyle.FLOATING_CARD -> "Glass Card"
+                                        NowPlayingStyle.VINYL_ART -> "Album Showcase"
+                                        NowPlayingStyle.HIDDEN -> "Hidden"
+                                    },
+                                    onClick = {
+                                        val list = NowPlayingStyle.entries
+                                        val next = list[(list.indexOf(profile.nowPlayingStyle) + 1) % list.size]
+                                        onUpdateProfile(profile.copy(nowPlayingStyle = next))
+                                    }
+                                )
+
+                                SettingsActionRow(
+                                    title = "Auto-Slideshow on Music",
+                                    value = if (profile.autoSlideshowOnMusic) "On" else "Off",
+                                    onClick = {
+                                        onUpdateProfile(profile.copy(autoSlideshowOnMusic = !profile.autoSlideshowOnMusic))
+                                    }
+                                )
+
+                                SettingsActionRow(
                                     title = "Preview Screensaver Now",
                                     value = "Start",
                                     onClick = onStartScreensaver
