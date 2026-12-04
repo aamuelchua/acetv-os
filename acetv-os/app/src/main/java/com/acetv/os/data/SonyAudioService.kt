@@ -90,6 +90,16 @@ class SonyAudioService(
         val artist = item["artist"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
         val album = item["albumName"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
         val rawArtwork = item["contentUrl"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val durationSec = parseSeconds(item["durationMsec"], isMsec = true)
+            .takeIf { it > 0 }
+            ?: parseSeconds(item["durationSec"], isMsec = false)
+                .takeIf { it > 0 }
+            ?: parseSeconds(item["duration"], isMsec = false)
+        val positionSec = parseSeconds(item["positionMsec"], isMsec = true)
+            .takeIf { it > 0 }
+            ?: parseSeconds(item["positionSec"], isMsec = false)
+                .takeIf { it > 0 }
+            ?: parseSeconds(item["position"], isMsec = false)
 
         val isTvInput = source.equals("extInput:tv", ignoreCase = true) ||
             uri.equals("extInput:tv", ignoreCase = true) ||
@@ -121,8 +131,29 @@ class SonyAudioService(
             sourceLabel = sourceLabel,
             speakerName = "Home Speaker (HT-A9)",
             volume = volume,
-            muted = muted
+            muted = muted,
+            durationSec = if (isActiveMusic) durationSec else 0,
+            positionSec = if (isActiveMusic) positionSec else 0,
+            updatedAtMs = System.currentTimeMillis()
         )
+    }
+
+    private fun parseSeconds(el: JsonElement?, isMsec: Boolean): Int {
+        val prim = el as? JsonPrimitive ?: return 0
+        val asLong = prim.longOrNull
+        if (asLong != null && asLong > 0) {
+            return if (isMsec) (asLong / 1000L).toInt() else asLong.toInt()
+        }
+        val str = prim.contentOrNull?.trim().orEmpty()
+        if (str.contains(":")) {
+            val parts = str.split(":").mapNotNull { it.toIntOrNull() }
+            return when (parts.size) {
+                2 -> parts[0] * 60 + parts[1]
+                3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+                else -> 0
+            }
+        }
+        return 0
     }
 
     suspend fun togglePause(currentlyPaused: Boolean): Boolean = withContext(Dispatchers.IO) {

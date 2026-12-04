@@ -39,15 +39,20 @@ import com.acetv.os.data.*
 import com.acetv.os.model.*
 import com.acetv.os.ui.components.*
 import com.acetv.os.ui.theme.paletteFor
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.InetAddress
 
 enum class ActiveOverlay {
     NONE,
     INPUTS,
     CONTROL_CENTER,
     SETTINGS,
-    ALL_APPS
+    ALL_APPS,
+    NOW_PLAYING
 }
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -62,6 +67,7 @@ fun AceTvApp(
     screensaverActive: Boolean,
     sleepTimerMinutes: Int,
     activeOverlay: ActiveOverlay,
+    externalNowPlaying: NowPlayingInfo = NowPlayingInfo(),
     onSetScreensaver: (Boolean) -> Unit,
     onSetOverlay: (ActiveOverlay) -> Unit,
     onCycleSleepTimer: () -> Unit,
@@ -71,6 +77,7 @@ fun AceTvApp(
     val store by repo.store.collectAsState()
     val activeProfile = remember(store) { repo.activeProfile() }
     val profilePhotos = remember(store, activeProfile.id) { repo.photosForProfile(activeProfile.id) }
+    val profileFolders = remember(store, activeProfile.id) { repo.foldersForProfile(activeProfile.id) }
     val profileEvents = remember(store, activeProfile.id) { repo.eventsForProfile(activeProfile.id) }
     val profileReminders = remember(store, activeProfile.id) { repo.remindersForProfile(activeProfile.id) }
     val profileContacts = remember(store, activeProfile.id) { repo.contactsForProfile(activeProfile.id) }
@@ -89,9 +96,82 @@ fun AceTvApp(
     var weather by remember {
         mutableStateOf(WeatherData(city = activeProfile.weatherCity, unit = activeProfile.temperatureUnit))
     }
-    var nowPlaying by remember { mutableStateOf(NowPlayingInfo()) }
+    var nowPlaying by remember { mutableStateOf(externalNowPlaying) }
+    LaunchedEffect(externalNowPlaying) {
+        if (externalNowPlaying.updatedAtMs > nowPlaying.updatedAtMs) {
+            nowPlaying = externalNowPlaying
+        }
+    }
     val installedApps = remember { systemService.getInstalledApps() }
     val tvInputs = remember(store.customInputLabels) { systemService.getTvInputs(store.customInputLabels) }
+
+    // Top-left Profile Switch Toast Chip state
+    var profileToastVisible by remember { mutableStateOf(false) }
+    var profileToastSubtitle by remember { mutableStateOf("Welcome Home") }
+    var lastObservedProfileId by remember { mutableStateOf(activeProfile.id) }
+    var profileSwitchNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(activeProfile.id) {
+        if (activeProfile.id != lastObservedProfileId) {
+            lastObservedProfileId = activeProfile.id
+            profileSwitchNonce += 1
+        }
+    }
+    LaunchedEffect(profileSwitchNonce) {
+        if (profileSwitchNonce > 0) {
+            profileToastVisible = true
+            delay(4200L)
+            profileToastVisible = false
+        }
+    }
+
+    // Background LAN IP Presence Monitor: checks known phone IPs on the network;
+    // when a known phone newly connects to the home Wi-Fi, automatically switches TV profile!
+    LaunchedEffect(Unit) {
+        val onlineIps = mutableSetOf<String>()
+        var firstScan = true
+        while (true) {
+            val profilesWithIps = repo.store.value.profiles.filter { it.knownDeviceIps.isNotEmpty() }
+            if (profilesWithIps.isNotEmpty()) {
+                val reachableNow = withContext(Dispatchers.IO) {
+                    val arpActive = runCatching {
+                        File("/proc/net/arp").readLines().drop(1).mapNotNull { line ->
+                            val cols = line.trim().split(Regex("\\s+"))
+                            if (cols.size >= 4 && cols[2] != "0x0" && cols[3] != "00:00:00:00:00:00") cols[0] else null
+                        }.toSet()
+                    }.getOrDefault(emptySet())
+
+                    val found = mutableSetOf<String>()
+                    profilesWithIps.forEach { prof ->
+                        prof.knownDeviceIps.forEach { ip ->
+                            val isUp = arpActive.contains(ip) || runCatching {
+                                InetAddress.getByName(ip).isReachable(700)
+                            }.getOrDefault(false)
+                            if (isUp) found.add(ip)
+                        }
+                    }
+                    found
+                }
+
+                if (!firstScan) {
+                    val newlyArrived = reachableNow - onlineIps
+                    if (newlyArrived.isNotEmpty()) {
+                        val arrivedProfile = profilesWithIps.firstOrNull { prof ->
+                            prof.knownDeviceIps.any { newlyArrived.contains(it) }
+                        }
+                        if (arrivedProfile != null && arrivedProfile.id != repo.activeProfile().id) {
+                            profileToastSubtitle = "Welcome Home"
+                            repo.setActiveProfile(arrivedProfile.id)
+                        }
+                    }
+                }
+                onlineIps.clear()
+                onlineIps.addAll(reachableNow)
+                firstScan = false
+            }
+            delay(18_000L)
+        }
+    }
 
     // Poll Sony HT-A9 Home Speaker over LAN for live AirPlay / Cast / Spotify playback
     // and automatically launch the 4K Photo Slideshow when music starts playing!
@@ -111,7 +191,7 @@ fun AceTvApp(
                 onSetScreensaver(true)
             }
             wasPlaying = info.isPlaying
-            delay(3_000L)
+            delay(2_000L)
         }
     }
 
@@ -327,7 +407,8 @@ fun AceTvApp(
                         NowPlayingGlassCard(
                             nowPlaying = nowPlaying,
                             style = activeProfile.nowPlayingStyle,
-                            palette = palette
+                            palette = palette,
+                            onClick = { onSetOverlay(ActiveOverlay.NOW_PLAYING) }
                         )
                     }
 
@@ -582,6 +663,36 @@ fun AceTvApp(
                 onClose = { onSetOverlay(ActiveOverlay.NONE) }
             )
 
+            ActiveOverlay.NOW_PLAYING -> NowPlayingFullScreenOverlay(
+                nowPlaying = nowPlaying,
+                palette = palette,
+                onAction = { action ->
+                    scope.launch {
+                        val cur = nowPlaying
+                        when (action) {
+                            "PAUSE" -> sonyAudioService.togglePause(cur.isPaused)
+                            "NEXT" -> sonyAudioService.nextTrack()
+                            "PREV" -> sonyAudioService.previousTrack()
+                            "VOL_UP" -> sonyAudioService.adjustVolume(2)
+                            "VOL_DOWN" -> sonyAudioService.adjustVolume(-2)
+                            "MUTE" -> sonyAudioService.toggleMute(cur.muted)
+                        }
+                        delay(260L)
+                        var updated = sonyAudioService.pollNowPlaying()
+                        if ((action == "NEXT" || action == "PREV") &&
+                            updated.title == cur.title &&
+                            cur.title.isNotBlank()
+                        ) {
+                            delay(500L)
+                            updated = sonyAudioService.pollNowPlaying()
+                        }
+                        nowPlaying = updated
+                        onNowPlayingUpdated(updated)
+                    }
+                },
+                onClose = { onSetOverlay(ActiveOverlay.NONE) }
+            )
+
             ActiveOverlay.NONE -> Unit
         }
 
@@ -599,6 +710,7 @@ fun AceTvApp(
             ScreensaverOverlay(
                 profile = activeProfile,
                 photos = profilePhotos,
+                folders = profileFolders,
                 repo = repo,
                 weather = weather,
                 nowPlaying = nowPlaying,
@@ -606,5 +718,16 @@ fun AceTvApp(
                 onWake = { onSetScreensaver(false) }
             )
         }
+
+        // 6) Top-Left Profile Switch Toast Chip (always floats above Home & Screensaver)
+        ProfileSwitchToastChip(
+            visible = profileToastVisible,
+            profile = activeProfile,
+            subtitle = profileToastSubtitle,
+            repo = repo,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 36.dp, top = 28.dp)
+        )
     }
 }

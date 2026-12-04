@@ -84,6 +84,7 @@ export interface UserProfile {
   weatherLon: number;
   wallpaperPhotoId: string;
   screensaverFolder?: string;
+  screensaverCollage?: boolean;
   screensaverTimeoutMinutes: number;
   screensaverIntervalSeconds: number;
   screensaverKenBurns: boolean;
@@ -91,8 +92,18 @@ export interface UserProfile {
   nowPlayingStyle?: NowPlayingStyle;
   autoSlideshowOnMusic?: boolean;
   pinnedAppPackages: string[];
+  knownDeviceIps?: string[];
   appleCloud: AppleCloudConfig;
   integrations?: ProfileIntegrations;
+}
+
+export interface PhotoFolder {
+  id: string;
+  name: string;
+  ownerProfileId: string; // "" for built-in Landscapes
+  isPublic: boolean;
+  collageEnabled: boolean;
+  createdAt?: string;
 }
 
 export interface PhotoItem {
@@ -101,11 +112,14 @@ export interface PhotoItem {
   caption: string;
   location: string;
   folder?: string;
+  folderIds?: string[];
   uploadedBy?: string;
-  profileId: string; // "" means shared across all profiles
+  profileId: string; // "" means built-in landscape
   includeInScreensaver: boolean;
   uploadedAt: string;
   url: string;
+  width?: number;
+  height?: number;
 }
 
 export interface CalendarEvent {
@@ -176,6 +190,9 @@ export interface NowPlayingInfo {
   speakerName: string;
   volume: number;
   muted: boolean;
+  durationSec?: number;
+  positionSec?: number;
+  updatedAtMs?: number;
 }
 
 export interface TvStatus {

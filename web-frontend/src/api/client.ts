@@ -3,6 +3,7 @@ import type {
   ContactItem,
   InstalledApp,
   NowPlayingInfo,
+  PhotoFolder,
   PhotoItem,
   ProfileDataBucket,
   ReminderItem,
@@ -16,6 +17,7 @@ export interface FullTvState {
   status: TvStatus;
   profiles: UserProfile[];
   photos: PhotoItem[];
+  folders?: PhotoFolder[];
   apps: InstalledApp[];
   inputs: TvInputItem[];
   events: CalendarEvent[];
@@ -23,6 +25,8 @@ export interface FullTvState {
   contacts: ContactItem[];
   profileData?: Record<string, ProfileDataBucket>;
   nowPlaying?: NowPlayingInfo;
+  clientIp?: string;
+  matchedProfileId?: string;
   isDemoMode: boolean;
 }
 
@@ -119,26 +123,44 @@ const DEMO_STATE: FullTvState = {
       },
     },
   ],
+  folders: [
+    {
+      id: 'builtin-landscapes',
+      name: 'Landscapes',
+      ownerProfileId: '',
+      isPublic: true,
+      collageEnabled: false,
+      createdAt: 'Built-in',
+    },
+  ],
   photos: [
     {
       id: 'builtin-atacama',
       filename: 'atacama.jpg',
       caption: 'Valle de la Luna',
       location: 'Atacama Desert, Chile',
+      folder: 'Landscapes',
+      folderIds: ['builtin-landscapes'],
       profileId: '',
       includeInScreensaver: true,
       uploadedAt: 'Built-in',
       url: 'https://images.unsplash.com/photo-1509316975850-ff9c5deb0cd9?w=1920&q=80',
+      width: 1920,
+      height: 1080,
     },
     {
       id: 'builtin-twilight',
       filename: 'twilight.jpg',
       caption: 'Alpine Twilight Lake',
       location: 'Queenstown, New Zealand',
+      folder: 'Landscapes',
+      folderIds: ['builtin-landscapes'],
       profileId: '',
       includeInScreensaver: true,
       uploadedAt: 'Built-in',
       url: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?w=1920&q=80',
+      width: 1920,
+      height: 1080,
     },
   ],
   apps: [
@@ -296,7 +318,122 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json();
 }
 
+export interface AdminFullState {
+  status: TvStatus;
+  profiles: UserProfile[];
+  photos: PhotoItem[];
+  folders: PhotoFolder[];
+  inputs: TvInputItem[];
+  nowPlaying?: NowPlayingInfo;
+  clientIp?: string;
+  isDemoMode: boolean;
+}
+
+export interface AdminBulkPhotoRequest {
+  photoIds: string[];
+  ownerProfileId?: string;
+  addFolderIds?: string[];
+  removeFolderIds?: string[];
+  location?: string;
+  includeInScreensaver?: boolean;
+  delete?: boolean;
+}
+
 export const tvApi = {
+  async getAdminState(): Promise<AdminFullState> {
+    try {
+      const data = await apiFetch<Omit<AdminFullState, 'isDemoMode'>>('/api/admin/state');
+      return { ...data, isDemoMode: false };
+    } catch {
+      return structuredClone({
+        status: demoStore.status,
+        profiles: demoStore.profiles,
+        photos: demoStore.photos,
+        folders: demoStore.folders || [],
+        inputs: demoStore.inputs,
+        nowPlaying: demoStore.nowPlaying,
+        clientIp: '127.0.0.1',
+        isDemoMode: true,
+      });
+    }
+  },
+
+  async adminBulkPhotos(req: AdminBulkPhotoRequest, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      const set = new Set(req.photoIds);
+      if (req.delete) {
+        demoStore.photos = demoStore.photos.filter((p) => !set.has(p.id));
+        return;
+      }
+      const rem = new Set(req.removeFolderIds || []);
+      const add = req.addFolderIds || [];
+      const ownerObj = req.ownerProfileId
+        ? demoStore.profiles.find((p) => p.id === req.ownerProfileId)
+        : undefined;
+      demoStore.photos = demoStore.photos.map((p) => {
+        if (!set.has(p.id)) return p;
+        const nextIds = Array.from(
+          new Set([...(p.folderIds || []).filter((fid) => !rem.has(fid)), ...add])
+        );
+        return {
+          ...p,
+          profileId: req.ownerProfileId !== undefined ? req.ownerProfileId : p.profileId,
+          uploadedBy: ownerObj ? ownerObj.name : p.uploadedBy,
+          folderIds: nextIds,
+          location: req.location !== undefined ? req.location : p.location,
+          includeInScreensaver:
+            req.includeInScreensaver !== undefined
+              ? req.includeInScreensaver
+              : p.includeInScreensaver,
+        };
+      });
+      return;
+    }
+    await apiFetch('/api/admin/photos/bulk', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  },
+
+  async adminDeleteFolder(id: string, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      demoStore.folders = (demoStore.folders || []).filter((f) => f.id !== id);
+      demoStore.photos = demoStore.photos.map((p) => ({
+        ...p,
+        folderIds: (p.folderIds || []).filter((fid) => fid !== id),
+      }));
+      return;
+    }
+    await apiFetch(`/api/admin/folders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  },
+
+  async adminManageProfileIp(
+    action: 'bind' | 'unbind',
+    profileId: string,
+    ip: string,
+    isDemo: boolean
+  ): Promise<void> {
+    if (isDemo) {
+      demoStore.profiles = demoStore.profiles.map((p) => {
+        const ips = p.knownDeviceIps || [];
+        if (action === 'unbind' && p.id === profileId) {
+          return { ...p, knownDeviceIps: ips.filter((x) => x !== ip) };
+        }
+        if (action === 'bind') {
+          if (p.id === profileId) {
+            return { ...p, knownDeviceIps: Array.from(new Set([...ips, ip])) };
+          }
+          return { ...p, knownDeviceIps: ips.filter((x) => x !== ip) };
+        }
+        return p;
+      });
+      return;
+    }
+    await apiFetch('/api/admin/profiles/ips', {
+      method: 'POST',
+      body: JSON.stringify({ action, profileId, ip }),
+    });
+  },
   async getState(profileId?: string): Promise<FullTvState> {
     try {
       const qs = profileId ? `?profileId=${encodeURIComponent(profileId)}` : '';
@@ -388,12 +525,82 @@ export const tvApi = {
     return res.avatarPhotoUrl;
   },
 
+  async getNowPlaying(isDemo: boolean): Promise<NowPlayingInfo | null> {
+    if (isDemo) return demoStore.nowPlaying || null;
+    try {
+      return await apiFetch<NowPlayingInfo>('/api/now-playing');
+    } catch {
+      return null;
+    }
+  },
+
+  async saveFolder(folder: PhotoFolder, isDemo: boolean): Promise<PhotoFolder> {
+    if (isDemo) {
+      const list = demoStore.folders || [];
+      const next = { ...folder, id: folder.id || `folder-${Date.now()}` };
+      const idx = list.findIndex((f) => f.id === next.id);
+      if (idx >= 0) list[idx] = next;
+      else list.push(next);
+      demoStore.folders = list;
+      return next;
+    }
+    return apiFetch('/api/folders', { method: 'POST', body: JSON.stringify(folder) });
+  },
+
+  async deleteFolder(id: string, profileId: string, isDemo: boolean): Promise<void> {
+    if (isDemo) {
+      demoStore.folders = (demoStore.folders || []).filter((f) => f.id !== id);
+      demoStore.photos = demoStore.photos.map((p) => ({
+        ...p,
+        folderIds: (p.folderIds || []).filter((fid) => fid !== id),
+      }));
+      return;
+    }
+    await apiFetch(`/api/folders/${encodeURIComponent(id)}?profileId=${encodeURIComponent(profileId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async batchUpdatePhotoFolders(
+    payload: {
+      photoIds: string[];
+      addFolderIds?: string[];
+      removeFolderIds?: string[];
+      profileId: string;
+    },
+    isDemo: boolean
+  ): Promise<void> {
+    if (isDemo) {
+      const idSet = new Set(payload.photoIds);
+      const remSet = new Set(payload.removeFolderIds || []);
+      const addList = payload.addFolderIds || [];
+      demoStore.photos = demoStore.photos.map((p) => {
+        if (!idSet.has(p.id)) return p;
+        const nextIds = Array.from(
+          new Set([...(p.folderIds || []).filter((fid) => !remSet.has(fid)), ...addList])
+        );
+        return { ...p, folderIds: nextIds };
+      });
+      return;
+    }
+    await apiFetch('/api/photos/batch-folders', {
+      method: 'POST',
+      body: JSON.stringify({
+        photoIds: payload.photoIds,
+        addFolderIds: payload.addFolderIds || [],
+        removeFolderIds: payload.removeFolderIds || [],
+        profileId: payload.profileId,
+      }),
+    });
+  },
+
   async uploadPhoto(
     file: File,
     meta: {
       caption: string;
       location: string;
       folder: string;
+      folderIds?: string[];
       uploadedBy: string;
       profileId: string;
       includeInScreensaver: boolean;
@@ -414,49 +621,55 @@ export const tvApi = {
       }
     }
 
-    // 2) Resize large phone photos cleanly to max 1920px JPEG (~250KB) for fast, reliable TV upload
-    const base64 = await new Promise<string>((resolve, reject) => {
-      const img = new Image();
-      const objUrl = URL.createObjectURL(file);
-      img.onload = () => {
-        try {
-          const maxW = 1920;
-          const maxH = 1080;
-          const scale = Math.min(1, maxW / img.width, maxH / img.height);
-          const w = Math.max(1, Math.round(img.width * scale));
-          const h = Math.max(1, Math.round(img.height * scale));
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d')!;
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    // 2) Resize large phone photos cleanly to max 1920px on the longest edge (preserves portrait aspect ratio!)
+    const { base64, width, height } = await new Promise<{ base64: string; width: number; height: number }>(
+      (resolve, reject) => {
+        const img = new Image();
+        const objUrl = URL.createObjectURL(file);
+        img.onload = () => {
+          try {
+            const maxEdge = 1920;
+            const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d')!;
+            ctx.drawImage(img, 0, 0, w, h);
+            const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+            URL.revokeObjectURL(objUrl);
+            resolve({ base64: dataUrl.split(',')[1], width: w, height: h });
+          } catch (err) {
+            URL.revokeObjectURL(objUrl);
+            reject(err);
+          }
+        };
+        img.onerror = (e) => {
           URL.revokeObjectURL(objUrl);
-          resolve(dataUrl.split(',')[1]);
-        } catch (err) {
-          URL.revokeObjectURL(objUrl);
-          reject(err);
-        }
-      };
-      img.onerror = (e) => {
-        URL.revokeObjectURL(objUrl);
-        reject(e);
-      };
-      img.src = objUrl;
-    });
+          reject(e);
+        };
+        img.src = objUrl;
+      }
+    );
+
+    const dedupedFolderIds = Array.from(new Set((meta.folderIds || []).filter(Boolean)));
 
     if (isDemo) {
       const item: PhotoItem = {
-        id: `photo-${Date.now()}`,
+        id: `photo-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         filename: file.name,
         caption: meta.caption.trim(),
         location: resolvedLocation,
-        folder: meta.folder.trim() || 'Shared',
+        folder: meta.folder.trim(),
+        folderIds: dedupedFolderIds,
         uploadedBy: meta.uploadedBy || 'You',
         profileId: meta.profileId,
         includeInScreensaver: meta.includeInScreensaver,
         uploadedAt: new Date().toLocaleDateString(),
         url: `data:image/jpeg;base64,${base64}`,
+        width,
+        height,
       };
       demoStore.photos.unshift(item);
       return item;
@@ -469,7 +682,10 @@ export const tvApi = {
         mimeType: 'image/jpeg',
         dataBase64: base64,
         ...meta,
+        folderIds: dedupedFolderIds,
         location: resolvedLocation,
+        width,
+        height,
       }),
     });
   },
@@ -596,12 +812,13 @@ export const tvApi = {
   async controlSpeaker(
     action: 'PAUSE' | 'NEXT' | 'PREV' | 'VOL_UP' | 'VOL_DOWN' | 'MUTE',
     isDemo?: boolean
-  ): Promise<void> {
-    if (isDemo) return;
-    await apiFetch('/api/speaker/control', {
+  ): Promise<NowPlayingInfo | null> {
+    if (isDemo) return null;
+    const res = await apiFetch<{ ok: boolean; nowPlaying?: NowPlayingInfo }>('/api/speaker/control', {
       method: 'POST',
       body: JSON.stringify({ action }),
     });
+    return res.nowPlaying || null;
   },
 
   async sendRemoteCommand(command: string, value?: string | number, isDemo?: boolean): Promise<void> {

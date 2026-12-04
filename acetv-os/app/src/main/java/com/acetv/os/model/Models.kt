@@ -117,6 +117,7 @@ data class UserProfile(
     val weatherLon: Double = 103.8198,
     val wallpaperPhotoId: String = "builtin-atacama",
     val screensaverFolder: String = "",
+    val screensaverCollage: Boolean = false,
     val screensaverTimeoutMinutes: Int = 5,
     val screensaverIntervalSeconds: Int = 20,
     val screensaverKenBurns: Boolean = true,
@@ -124,8 +125,19 @@ data class UserProfile(
     val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.COMPACT_PILL,
     val autoSlideshowOnMusic: Boolean = true,
     val pinnedAppPackages: List<String> = emptyList(),
+    val knownDeviceIps: List<String> = emptyList(),
     val appleCloud: AppleCloudConfig = AppleCloudConfig(),
     val integrations: ProfileIntegrations = ProfileIntegrations()
+)
+
+@Serializable
+data class PhotoFolder(
+    val id: String,
+    val name: String,
+    val ownerProfileId: String = "", // "" for built-in Landscapes
+    val isPublic: Boolean = false,
+    val collageEnabled: Boolean = false,
+    val createdAt: String = ""
 )
 
 @Serializable
@@ -134,12 +146,15 @@ data class PhotoItem(
     val filename: String,
     val caption: String = "",
     val location: String = "",
-    val folder: String = "Shared",
+    val folder: String = "",
+    val folderIds: List<String> = emptyList(),
     val uploadedBy: String = "",
     val profileId: String = "",
     val includeInScreensaver: Boolean = true,
     val uploadedAt: String = "",
-    val url: String = ""
+    val url: String = "",
+    val width: Int = 0,
+    val height: Int = 0
 )
 
 @Serializable
@@ -260,6 +275,7 @@ data class PersistedStore(
     val companionHostOverride: String = "",
     val profiles: List<UserProfile> = emptyList(),
     val photos: List<PhotoItem> = emptyList(),
+    val photoFolders: List<PhotoFolder> = emptyList(),
     val hiddenBuiltinPhotoIds: List<String> = emptyList(),
     val builtinPhotoOverrides: Map<String, PhotoItem> = emptyMap(),
     val customInputLabels: Map<String, String> = emptyMap(),
@@ -288,7 +304,10 @@ data class NowPlayingInfo(
     val sourceLabel: String = "AirPlay",
     val speakerName: String = "Home Speaker (HT-A9)",
     val volume: Int = -1,
-    val muted: Boolean = false
+    val muted: Boolean = false,
+    val durationSec: Int = 0,
+    val positionSec: Int = 0,
+    val updatedAtMs: Long = 0L
 )
 
 @Serializable
@@ -296,13 +315,16 @@ data class FullApiState(
     val status: TvStatus,
     val profiles: List<UserProfile>,
     val photos: List<PhotoItem>,
+    val folders: List<PhotoFolder> = emptyList(),
     val apps: List<InstalledApp>,
     val inputs: List<TvInputItem>,
     val events: List<CalendarEvent>,
     val reminders: List<ReminderItem>,
     val contacts: List<ContactItem>,
     val profileData: Map<String, ProfileDataBucket> = emptyMap(),
-    val nowPlaying: NowPlayingInfo = NowPlayingInfo()
+    val nowPlaying: NowPlayingInfo = NowPlayingInfo(),
+    val clientIp: String = "",
+    val matchedProfileId: String = ""
 )
 
 @Serializable
@@ -312,8 +334,41 @@ data class PhotoUploadRequest(
     val dataBase64: String,
     val caption: String = "",
     val location: String = "",
-    val folder: String = "Shared",
+    val folder: String = "",
+    val folderIds: List<String> = emptyList(),
     val uploadedBy: String = "",
     val profileId: String = "",
-    val includeInScreensaver: Boolean = true
+    val includeInScreensaver: Boolean = true,
+    val width: Int = 0,
+    val height: Int = 0
+)
+
+@Serializable
+data class BatchPhotoFolderRequest(
+    val photoIds: List<String> = emptyList(),
+    val addFolderIds: List<String> = emptyList(),
+    val removeFolderIds: List<String> = emptyList(),
+    val profileId: String = ""
+)
+
+@Serializable
+data class AdminBulkPhotoRequest(
+    val photoIds: List<String> = emptyList(),
+    val ownerProfileId: String? = null,
+    val addFolderIds: List<String> = emptyList(),
+    val removeFolderIds: List<String> = emptyList(),
+    val location: String? = null,
+    val includeInScreensaver: Boolean? = null,
+    val delete: Boolean = false
+)
+
+@Serializable
+data class AdminFullState(
+    val status: TvStatus,
+    val profiles: List<UserProfile>,
+    val photos: List<PhotoItem>,
+    val folders: List<PhotoFolder>,
+    val inputs: List<TvInputItem>,
+    val nowPlaying: NowPlayingInfo = NowPlayingInfo(),
+    val clientIp: String = ""
 )

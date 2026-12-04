@@ -12,7 +12,8 @@ data class AceGlassPalette(
     val textSecondary: Color,
     val scrimTop: Color,
     val scrimBottom: Color,
-    val solidBackdrop: Color
+    val solidBackdrop: Color,
+    val accent: Color = Color(0xFF38BDF8)
 )
 
 fun paletteFor(preset: ThemePreset, accentHex: String): AceGlassPalette {
@@ -27,7 +28,8 @@ fun paletteFor(preset: ThemePreset, accentHex: String): AceGlassPalette {
             textSecondary = Color(0xE0F1F5F9),
             scrimTop = Color(0x380F172A),
             scrimBottom = Color(0x660F172A),
-            solidBackdrop = Color(0xFF1E293B)
+            solidBackdrop = Color(0xFF1E293B),
+            accent = accent
         )
         ThemePreset.MIDNIGHT_OLED -> AceGlassPalette(
             glassBg = Color(0x70050811),
@@ -38,7 +40,8 @@ fun paletteFor(preset: ThemePreset, accentHex: String): AceGlassPalette {
             textSecondary = Color(0xB8CBD5E1),
             scrimTop = Color(0x66000000),
             scrimBottom = Color(0x99000000),
-            solidBackdrop = Color(0xFF05070D)
+            solidBackdrop = Color(0xFF05070D),
+            accent = accent
         )
         ThemePreset.SUNSET_WARM -> AceGlassPalette(
             glassBg = Color(0x4A2A1510),
@@ -49,7 +52,8 @@ fun paletteFor(preset: ThemePreset, accentHex: String): AceGlassPalette {
             textSecondary = Color(0xDCFDE68A),
             scrimTop = Color(0x3D1C0F0A),
             scrimBottom = Color(0x7A1C0F0A),
-            solidBackdrop = Color(0xFF24120D)
+            solidBackdrop = Color(0xFF24120D),
+            accent = accent
         )
         ThemePreset.OCEAN_MIST -> AceGlassPalette(
             glassBg = Color(0x470B253A),
@@ -60,7 +64,8 @@ fun paletteFor(preset: ThemePreset, accentHex: String): AceGlassPalette {
             textSecondary = Color(0xDCE0F2FE),
             scrimTop = Color(0x3D081C2E),
             scrimBottom = Color(0x7A081C2E),
-            solidBackdrop = Color(0xFF071B2C)
+            solidBackdrop = Color(0xFF071B2C),
+            accent = accent
         )
         ThemePreset.LIQUID_GLASS_DARK -> AceGlassPalette(
             glassBg = Color(0x480F172A),
@@ -71,7 +76,8 @@ fun paletteFor(preset: ThemePreset, accentHex: String): AceGlassPalette {
             textSecondary = Color(0xCCF1F5F9),
             scrimTop = Color(0x40060913),
             scrimBottom = Color(0x80060913),
-            solidBackdrop = Color(0xFF0B1120)
+            solidBackdrop = Color(0xFF0B1120),
+            accent = accent
         )
     }
 }

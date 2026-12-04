@@ -8,9 +8,11 @@ import {
   User,
   RefreshCw,
   ArrowLeft,
+  Users,
+  Shield,
 } from 'lucide-react';
 import { tvApi, type FullTvState } from './api/client';
-import type { ContactItem, PhotoItem, UserProfile } from './types';
+import type { ContactItem, PhotoFolder, PhotoItem, UserProfile } from './types';
 import { DashboardTab } from './components/DashboardTab';
 import { ProfilesTab } from './components/ProfilesTab';
 import { PhotosTab } from './components/PhotosTab';
@@ -19,6 +21,8 @@ import { DockAppsTab } from './components/DockAppsTab';
 import { RemoteTab } from './components/RemoteTab';
 import { PwaInstallBanner } from './components/PwaInstallBanner';
 import { OnboardingWizard } from './components/OnboardingWizard';
+import { ProfileGate } from './components/ProfileGate';
+import { AdminView } from './components/AdminView';
 
 type TabId = 'home' | 'photos' | 'calendar' | 'apps' | 'remote' | 'profiles';
 
@@ -50,17 +54,24 @@ export default function App() {
   const [forceOnboard, setForceOnboard] = useState<boolean>(
     () => new URLSearchParams(window.location.search).get('onboard') === '1'
   );
+  const [showProfileGate, setShowProfileGate] = useState<boolean>(false);
+  const [showAdmin, setShowAdmin] = useState<boolean>(
+    () =>
+      window.location.pathname.endsWith('/admin') ||
+      new URLSearchParams(window.location.search).get('admin') === '1'
+  );
   const [sessionProfileId, setSessionProfileId] = useState<string>(() => {
     const params = new URLSearchParams(window.location.search);
     const fromQr = params.get('profile');
     const sessionToken = params.get('session');
     if (sessionToken) localStorage.setItem('acetv_session_token', sessionToken);
     if (fromQr) {
-      localStorage.setItem('acetv_session_profile', fromQr);
+      localStorage.setItem('acetv_saved_profile_id', fromQr);
       return fromQr;
     }
-    return '';
+    return localStorage.getItem('acetv_saved_profile_id') || '';
   });
+  const initialAutoSwitchDone = React.useRef(false);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -68,28 +79,66 @@ export default function App() {
   };
 
   const refresh = useCallback(async (overrideProfileId?: string) => {
-    const data = await tvApi.getState(overrideProfileId || undefined);
+    const savedId = overrideProfileId || localStorage.getItem('acetv_saved_profile_id') || '';
+    const data = await tvApi.getState(savedId || undefined);
     setState(data);
+
     const params = new URLSearchParams(window.location.search);
     const qrProfile = params.get('profile');
     if (qrProfile && data.profiles.some((p) => p.id === qrProfile)) {
+      localStorage.setItem('acetv_saved_profile_id', qrProfile);
       setSessionProfileId(qrProfile);
-      if (data.status.activeProfileId !== qrProfile) {
-        await tvApi.setActiveProfile(qrProfile, data.isDemoMode);
-        const refreshed = await tvApi.getState(qrProfile);
-        setState(refreshed);
-      }
+      setShowProfileGate(false);
+      await tvApi.setActiveProfile(qrProfile, data.isDemoMode);
+      const refreshed = await tvApi.getState(qrProfile);
+      setState(refreshed);
       window.history.replaceState({}, '', window.location.pathname);
-    } else {
-      // Always stay in sync with the TV's live active profile so edits apply to what's on screen
-      setSessionProfileId(data.status.activeProfileId);
-      localStorage.setItem('acetv_session_profile', data.status.activeProfileId);
+      initialAutoSwitchDone.current = true;
+      return;
+    }
+
+    const effectiveSaved = overrideProfileId || localStorage.getItem('acetv_saved_profile_id') || '';
+    const validSaved = effectiveSaved && data.profiles.some((p) => p.id === effectiveSaved);
+
+    if (!validSaved) {
+      // No locally saved profile on this phone yet -> show Netflix-style Welcome Home profile gate!
+      setSessionProfileId('');
+      setShowProfileGate(true);
+      return;
+    }
+
+    setSessionProfileId(effectiveSaved);
+    setShowProfileGate(false);
+
+    // On first load with a saved local profile, automatically switch TV to this user & bind phone IP
+    if (!initialAutoSwitchDone.current) {
+      initialAutoSwitchDone.current = true;
+      if (data.status.activeProfileId !== effectiveSaved) {
+        await tvApi.setActiveProfile(effectiveSaved, data.isDemoMode);
+        const refreshed = await tvApi.getState(effectiveSaved);
+        setState(refreshed);
+      } else if (!data.isDemoMode) {
+        // Still bind/refresh phone IP silently even if TV is already on this profile
+        void tvApi.setActiveProfile(effectiveSaved, false);
+      }
     }
   }, []);
 
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  // Live 2-second Now Playing sync so AirPlay / HT-A9 music on Web never lags or desyncs from TV
+  useEffect(() => {
+    if (!state || state.isDemoMode) return;
+    const timer = setInterval(async () => {
+      const fresh = await tvApi.getNowPlaying(false);
+      if (fresh) {
+        setState((prev) => (prev ? { ...prev, nowPlaying: fresh } : prev));
+      }
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [state?.isDemoMode]);
 
   if (!state) {
     return (
@@ -121,9 +170,8 @@ export default function App() {
     : activeProfile.id === state.status.activeProfileId
       ? state.contacts
       : [];
-  const activePhotos = state.photos.filter(
-    (p) => !p.profileId || p.profileId === activeProfile.id
-  );
+  const activeFolders = state.folders || [];
+  const activePhotos = state.photos;
 
   const handleSaveProfile = async (profile: UserProfile) => {
     try {
@@ -150,7 +198,8 @@ export default function App() {
   const handleActivateProfile = async (id: string) => {
     try {
       setSessionProfileId(id);
-      localStorage.setItem('acetv_session_profile', id);
+      localStorage.setItem('acetv_saved_profile_id', id);
+      setShowProfileGate(false);
       await tvApi.setActiveProfile(id, state.isDemoMode);
       await refresh(id);
       const found = state.profiles.find((p) => p.id === id);
@@ -167,6 +216,7 @@ export default function App() {
       caption: string;
       location: string;
       folder: string;
+      folderIds: string[];
       uploadedBy: string;
       profileId: string;
       includeInScreensaver: boolean;
@@ -175,28 +225,60 @@ export default function App() {
     for (const file of Array.from(files)) {
       await tvApi.uploadPhoto(file, meta, state.isDemoMode);
     }
-    await refresh();
-    notify(`Uploaded ${files.length} photo${files.length > 1 ? 's' : ''} to ${meta.folder}`);
+    await refresh(activeProfile.id);
+    notify(`Uploaded ${files.length} photo${files.length > 1 ? 's' : ''}`);
+  };
+
+  const handleSaveFolder = async (folder: PhotoFolder): Promise<PhotoFolder> => {
+    const saved = await tvApi.saveFolder(folder, state.isDemoMode);
+    await refresh(activeProfile.id);
+    notify(`Saved folder "${saved.name}"`);
+    return saved;
+  };
+
+  const handleDeleteFolder = async (folderId: string) => {
+    await tvApi.deleteFolder(folderId, activeProfile.id, state.isDemoMode);
+    await refresh(activeProfile.id);
+    notify('Folder deleted');
+  };
+
+  const handleBatchFolders = async (payload: {
+    photoIds: string[];
+    addFolderIds?: string[];
+    removeFolderIds?: string[];
+  }) => {
+    await tvApi.batchUpdatePhotoFolders(
+      { ...payload, profileId: activeProfile.id },
+      state.isDemoMode
+    );
+    await refresh(activeProfile.id);
+    notify('Updated photo folders');
   };
 
   const handleSetWallpaper = async (photoId: string) => {
     await handleSaveProfile({ ...activeProfile, wallpaperPhotoId: photoId });
   };
 
-  const handleSetScreensaverFolder = async (folder: string) => {
-    await handleSaveProfile({ ...activeProfile, screensaverFolder: folder });
-    notify(folder ? `Screensaver set to "${folder}"` : 'Screensaver set to All Albums');
+  const handleSetScreensaverFolder = async (folderId: string) => {
+    await handleSaveProfile({ ...activeProfile, screensaverFolder: folderId });
+    const folderName = activeFolders.find((f) => f.id === folderId)?.name;
+    notify(folderName ? `Screensaver set to "${folderName}"` : 'Screensaver set to My Photos');
+  };
+
+  const handleTogglePersonalCollage = async (enabled: boolean) => {
+    await handleSaveProfile({ ...activeProfile, screensaverCollage: enabled });
+    notify(enabled ? 'Collage Mode enabled' : 'Collage Mode disabled');
   };
 
   const handleUpdatePhoto = async (photo: PhotoItem) => {
     await tvApi.updatePhoto(photo, state.isDemoMode);
-    await refresh();
+    await refresh(activeProfile.id);
     notify('Photo updated');
   };
 
   const handleDeletePhoto = async (id: string) => {
     await tvApi.deletePhoto(id, state.isDemoMode);
-    await refresh();
+    await refresh(activeProfile.id);
     notify('Photo deleted');
   };
 
@@ -231,8 +313,72 @@ export default function App() {
     await handleSaveProfile(newProfile);
   };
 
+  const handleCreateProfileFromGate = async (payload: {
+    name: string;
+    accentColor: string;
+    avatarFile?: File;
+  }) => {
+    const newId = `profile-${Date.now()}`;
+    const newProfile: UserProfile = {
+      ...activeProfile,
+      id: newId,
+      name: payload.name,
+      tvTitle: `${payload.name}'s TV`,
+      avatarEmoji: 'person',
+      avatarPhotoUrl: '',
+      accentColor: payload.accentColor,
+      screensaverFolder: '',
+      screensaverCollage: false,
+      knownDeviceIps: [],
+      appleCloud: {
+        enabled: false,
+        appleId: '',
+        appSpecificPassword: '',
+        webcalUrl: '',
+        syncCalendar: true,
+        syncReminders: true,
+        syncContacts: true,
+        lastSyncStatus: 'Not configured yet',
+      },
+      integrations: {
+        calendarFeeds: [],
+        pinnedNote: '',
+        homeAssistantUrl: '',
+        homeAssistantToken: '',
+        rssFeedName: '',
+        rssFeedUrl: '',
+      },
+    };
+    await tvApi.saveProfile(newProfile, state.isDemoMode);
+    if (payload.avatarFile) {
+      try {
+        await tvApi.uploadProfileAvatar(newId, payload.avatarFile, state.isDemoMode);
+      } catch (err) {
+        console.error('Optional avatar upload failed:', err);
+      }
+    }
+    await handleActivateProfile(newId);
+  };
+
   const showOnboarding =
     forceOnboard || state.status.onboardingCompleted === false;
+
+  if (showAdmin) {
+    return (
+      <AdminView
+        onClose={() => {
+          setShowAdmin(false);
+          if (window.location.pathname.endsWith('/admin') || window.location.search.includes('admin=1')) {
+            window.history.replaceState({}, '', '/');
+          }
+          void refresh(activeProfile.id);
+        }}
+        onChanged={async () => {
+          await refresh(activeProfile.id);
+        }}
+      />
+    );
+  }
 
   if (showOnboarding) {
     return (
@@ -252,6 +398,20 @@ export default function App() {
           await refresh();
           notify('ACE TV is ready!');
         }}
+      />
+    );
+  }
+
+  if (showProfileGate) {
+    return (
+      <ProfileGate
+        profiles={state.profiles}
+        photos={state.photos}
+        activeTvProfileId={state.status.activeProfileId}
+        matchedByIpProfileId={state.matchedProfileId}
+        onSelectProfile={handleActivateProfile}
+        onCreateProfile={handleCreateProfileFromGate}
+        onOpenAdmin={() => setShowAdmin(true)}
       />
     );
   }
@@ -287,7 +447,21 @@ export default function App() {
 
           <div className="flex items-center gap-2 shrink-0">
             <button
-              onClick={() => void refresh()}
+              onClick={() => setShowAdmin(true)}
+              className="w-9 h-9 rounded-full glass-pill flex items-center justify-center hover:bg-white/15 transition"
+              title="Admin Console"
+            >
+              <Shield className="w-4 h-4 text-sky-300" />
+            </button>
+            <button
+              onClick={() => setShowProfileGate(true)}
+              className="w-9 h-9 rounded-full glass-pill flex items-center justify-center hover:bg-white/15 transition"
+              title="Switch Profile"
+            >
+              <Users className="w-4 h-4 text-white/85" />
+            </button>
+            <button
+              onClick={() => void refresh(activeProfile.id)}
               className="w-9 h-9 rounded-full glass-pill flex items-center justify-center hover:bg-white/15 transition"
               title="Refresh"
             >
@@ -333,8 +507,16 @@ export default function App() {
               notify(`Sent ${cmd.toLowerCase().replace(/_/g, ' ')}`);
             }}
             onSpeakerControl={async (action) => {
-              await tvApi.controlSpeaker(action, state.isDemoMode);
-              setTimeout(() => void refresh(), 350);
+              const updated = await tvApi.controlSpeaker(action, state.isDemoMode);
+              if (updated) {
+                setState((prev) => (prev ? { ...prev, nowPlaying: updated } : prev));
+              }
+              setTimeout(async () => {
+                const followUp = await tvApi.getNowPlaying(state.isDemoMode);
+                if (followUp) {
+                  setState((prev) => (prev ? { ...prev, nowPlaying: followUp } : prev));
+                }
+              }, 750);
             }}
             onOpenCalendar={() => setTab('calendar')}
             onOpenProfileEditor={() => setTab('profiles')}
@@ -355,7 +537,7 @@ export default function App() {
             }}
             onResetAll={async () => {
               await tvApi.resetAll(state.isDemoMode);
-              localStorage.removeItem('acetv_session_profile');
+              localStorage.removeItem('acetv_saved_profile_id');
               setSessionProfileId('');
               setForceOnboard(true);
               await refresh();
@@ -366,11 +548,16 @@ export default function App() {
         {tab === 'photos' && (
           <PhotosTab
             photos={activePhotos}
+            folders={activeFolders}
             profiles={state.profiles}
             activeProfile={activeProfile}
             onUpload={handleUploadPhotos}
+            onSaveFolder={handleSaveFolder}
+            onDeleteFolder={handleDeleteFolder}
+            onBatchFolders={handleBatchFolders}
             onSetWallpaper={handleSetWallpaper}
             onSetScreensaverFolder={handleSetScreensaverFolder}
+            onTogglePersonalCollage={handleTogglePersonalCollage}
             onUpdatePhoto={handleUpdatePhoto}
             onDelete={handleDeletePhoto}
           />

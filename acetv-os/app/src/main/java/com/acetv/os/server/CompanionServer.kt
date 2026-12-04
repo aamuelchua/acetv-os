@@ -24,6 +24,7 @@ class CompanionServer(
     private val appleCloudService: AppleCloudService,
     private val sonyAudioService: SonyAudioService,
     private val getNowPlaying: () -> NowPlayingInfo,
+    private val onNowPlayingRefreshed: (NowPlayingInfo) -> Unit,
     private val getStatus: () -> TvStatus,
     private val onRemoteCommand: (String, String?) -> Unit,
     val port: Int = 8080
@@ -109,22 +110,85 @@ class CompanionServer(
                 // Full State (strictly scoped to requested or active profile, plus per-profile data map)
                 uri == "/api/state" && method == Method.GET -> {
                     val store = repo.store.value
+                    val ip = extractClientIp(session)
+                    val matchedByIp = repo.profileForDeviceIp(ip)?.id.orEmpty()
                     val requestedProfileId = session.parameters["profileId"]?.firstOrNull()
                         ?.takeIf { id -> store.profiles.any { it.id == id } }
                         ?: store.activeProfileId
                     val payload = FullApiState(
                         status = getStatus(),
                         profiles = store.profiles,
-                        photos = repo.allPhotos(),
+                        photos = repo.photosForProfile(requestedProfileId),
+                        folders = repo.foldersForProfile(requestedProfileId),
                         apps = systemService.getInstalledApps(),
                         inputs = systemService.getTvInputs(store.customInputLabels),
                         events = repo.eventsForProfile(requestedProfileId),
                         reminders = repo.remindersForProfile(requestedProfileId),
                         contacts = repo.contactsForProfile(requestedProfileId),
                         profileData = repo.profileDataMap(),
-                        nowPlaying = getNowPlaying()
+                        nowPlaying = getNowPlaying(),
+                        clientIp = ip,
+                        matchedProfileId = matchedByIp
                     )
                     jsonResp(json.encodeToString(payload))
+                }
+
+                // Admin Full State (unrestricted platform-wide view across all profiles, photos & folders)
+                uri == "/api/admin/state" && method == Method.GET -> {
+                    val store = repo.store.value
+                    val ip = extractClientIp(session)
+                    val payload = AdminFullState(
+                        status = getStatus(),
+                        profiles = store.profiles,
+                        photos = repo.allPhotos(),
+                        folders = repo.allFolders(),
+                        inputs = systemService.getTvInputs(store.customInputLabels),
+                        nowPlaying = getNowPlaying(),
+                        clientIp = ip
+                    )
+                    jsonResp(json.encodeToString(payload))
+                }
+
+                // Admin Bulk Photo Operations (reassign owner, add/remove folders, edit location, toggle screensaver, delete)
+                uri == "/api/admin/photos/bulk" && method == Method.POST -> {
+                    val req = json.decodeFromString<AdminBulkPhotoRequest>(readBody(session))
+                    repo.adminBulkUpdatePhotos(req)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Admin Delete Any Folder
+                uri.startsWith("/api/admin/folders/") && method == Method.DELETE -> {
+                    val id = java.net.URLDecoder.decode(uri.removePrefix("/api/admin/folders/"), "UTF-8")
+                    repo.deleteFolder(id, requesterProfileId = null)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Admin Bind / Unbind Device IP to a Profile
+                uri == "/api/admin/profiles/ips" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val action = obj["action"]?.jsonPrimitive?.content.orEmpty().lowercase()
+                    val profileId = obj["profileId"]?.jsonPrimitive?.content.orEmpty()
+                    val ip = obj["ip"]?.jsonPrimitive?.content.orEmpty()
+                    if (action == "unbind") {
+                        repo.unbindDeviceIp(profileId, ip)
+                    } else if (ip.isNotBlank() && profileId.isNotBlank()) {
+                        repo.bindDeviceIp(profileId, ip)
+                    }
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Live Now Playing endpoint (instant sync for web app, zero lag)
+                uri == "/api/now-playing" && method == Method.GET -> {
+                    val current = getNowPlaying()
+                    val ageMs = System.currentTimeMillis() - current.updatedAtMs
+                    val fresh = if (ageMs > 1200L) {
+                        runBlocking { sonyAudioService.pollNowPlaying() }.also {
+                            onNowPlayingRefreshed(it)
+                        }
+                    } else {
+                        current
+                    }
+                    jsonResp(json.encodeToString(fresh))
                 }
 
                 // Save Profile
@@ -135,13 +199,18 @@ class CompanionServer(
                     jsonResp(json.encodeToString(saved))
                 }
 
-                // Set Active Profile
+                // Set Active Profile (also binds the calling phone's IP to this profile for LAN auto-detect)
                 uri == "/api/profiles/active" && method == Method.POST -> {
                     val obj = json.parseToJsonElement(readBody(session)).jsonObject
                     val id = obj["profileId"]?.jsonPrimitive?.content.orEmpty()
+                    val bindIp = obj["bindIp"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true
+                    val ip = extractClientIp(session)
                     repo.setActiveProfile(id)
+                    if (bindIp && ip.isNotBlank()) {
+                        repo.bindDeviceIp(id, ip)
+                    }
                     repo.markCompanionPaired()
-                    jsonResp("""{"ok":true}""")
+                    jsonResp("""{"ok":true,"clientIp":"$ip"}""")
                 }
 
                 // Upload Profile Avatar
@@ -162,6 +231,31 @@ class CompanionServer(
                 uri.startsWith("/api/profiles/") && method == Method.DELETE -> {
                     val id = uri.removePrefix("/api/profiles/")
                     repo.deleteProfile(id)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Photo Folders CRUD (private / public / collage)
+                uri == "/api/folders" && method == Method.POST -> {
+                    val folder = json.decodeFromString<PhotoFolder>(readBody(session))
+                    val saved = repo.saveFolder(folder)
+                    jsonResp(json.encodeToString(saved))
+                }
+                uri.startsWith("/api/folders/") && method == Method.PUT -> {
+                    val folder = json.decodeFromString<PhotoFolder>(readBody(session))
+                    val saved = repo.saveFolder(folder)
+                    jsonResp(json.encodeToString(saved))
+                }
+                uri.startsWith("/api/folders/") && method == Method.DELETE -> {
+                    val id = java.net.URLDecoder.decode(uri.removePrefix("/api/folders/"), "UTF-8")
+                    val requester = session.parameters["profileId"]?.firstOrNull()
+                    repo.deleteFolder(id, requester)
+                    jsonResp("""{"ok":true}""")
+                }
+
+                // Batch organize photos into multiple folders (with deduplication)
+                uri == "/api/photos/batch-folders" && method == Method.POST -> {
+                    val req = json.decodeFromString<BatchPhotoFolderRequest>(readBody(session))
+                    repo.batchUpdatePhotoFolders(req)
                     jsonResp("""{"ok":true}""")
                 }
 
@@ -267,7 +361,7 @@ class CompanionServer(
                     jsonResp("""{"ok":true}""")
                 }
 
-                // Sony HT-A9 Home Speaker Controls
+                // Sony HT-A9 Home Speaker Controls — immediately refreshes track state so Web & TV stay in sync!
                 uri == "/api/speaker/control" && method == Method.POST -> {
                     val obj = json.parseToJsonElement(readBody(session)).jsonObject
                     val action = obj["action"]?.jsonPrimitive?.content.orEmpty().uppercase()
@@ -283,7 +377,22 @@ class CompanionServer(
                             else -> false
                         }
                     }
-                    jsonResp("""{"ok":$ok}""")
+                    // Immediately re-poll speaker so both TV and Web UI reflect the new track/state with zero lag
+                    val fresh = runBlocking {
+                        kotlinx.coroutines.delay(260L)
+                        var updated = sonyAudioService.pollNowPlaying()
+                        if ((action == "NEXT" || action == "PREV") &&
+                            updated.title == cur.title &&
+                            cur.title.isNotBlank()
+                        ) {
+                            kotlinx.coroutines.delay(500L)
+                            updated = sonyAudioService.pollNowPlaying()
+                        }
+                        updated
+                    }
+                    onNowPlayingRefreshed(fresh)
+                    val npJson = json.encodeToString(fresh)
+                    jsonResp("""{"ok":$ok,"nowPlaying":$npJson}""")
                 }
 
                 // Remote Commands
@@ -389,6 +498,12 @@ class CompanionServer(
             if (maybeFile.exists()) return maybeFile.readText()
         }
         return raw
+    }
+
+    private fun extractClientIp(session: IHTTPSession): String {
+        val fwd = session.headers["x-forwarded-for"]?.split(",")?.firstOrNull()?.trim().orEmpty()
+        val raw = fwd.ifBlank { session.remoteIpAddress.orEmpty().trim() }
+        return raw.removePrefix("::ffff:")
     }
 
     private fun jsonResp(body: String): Response =

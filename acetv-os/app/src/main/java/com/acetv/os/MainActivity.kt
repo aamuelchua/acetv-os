@@ -72,6 +72,9 @@ class MainActivity : ComponentActivity() {
             appleCloudService = appleCloudService,
             sonyAudioService = sonyAudioService,
             getNowPlaying = { latestNowPlaying.value },
+            onNowPlayingRefreshed = { fresh ->
+                runOnUiThread { latestNowPlaying.value = fresh }
+            },
             getStatus = {
                 val w = latestWeather.value
                 TvStatus(
@@ -107,6 +110,7 @@ class MainActivity : ComponentActivity() {
                 screensaverActive = screensaverActive.value,
                 sleepTimerMinutes = sleepTimerMinutes.intValue,
                 activeOverlay = activeOverlay.value,
+                externalNowPlaying = latestNowPlaying.value,
                 onSetScreensaver = { active ->
                     screensaverActive.value = active
                     if (!active) resetIdleTimer()

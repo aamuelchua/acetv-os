@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
@@ -55,20 +56,39 @@ private val PanelBorder = Color(0x28FFFFFF)
 fun ScreensaverOverlay(
     profile: UserProfile,
     photos: List<PhotoItem>,
+    folders: List<PhotoFolder> = emptyList(),
     repo: ProfileRepository,
     weather: WeatherData,
     nowPlaying: NowPlayingInfo = NowPlayingInfo(),
     palette: AceGlassPalette,
     onWake: () -> Unit
 ) {
-    val basePhotos = remember(photos, profile.id, profile.screensaverFolder) {
-        val eligible = photos.filter {
-            it.includeInScreensaver && (it.profileId.isEmpty() || it.profileId == profile.id)
+    val activeFolderObj = remember(folders, profile.screensaverFolder) {
+        val target = profile.screensaverFolder.trim()
+        if (target.isBlank()) null
+        else folders.find { it.id == target || it.name.equals(target, ignoreCase = true) }
+    }
+
+    val isCollageMode = remember(activeFolderObj, profile.screensaverFolder, profile.screensaverCollage) {
+        when {
+            activeFolderObj != null -> activeFolderObj.collageEnabled
+            profile.screensaverFolder.isBlank() -> profile.screensaverCollage
+            else -> false
         }
-        val folderFiltered = if (profile.screensaverFolder.isNotBlank()) {
-            eligible.filter { it.folder.equals(profile.screensaverFolder, ignoreCase = true) }
-        } else {
-            eligible
+    }
+
+    val basePhotos = remember(photos, profile.id, profile.screensaverFolder, activeFolderObj) {
+        val eligible = photos.filter { it.includeInScreensaver }
+        val target = profile.screensaverFolder.trim()
+        val folderFiltered = when {
+            target.isBlank() -> eligible
+            activeFolderObj != null -> eligible.filter { p ->
+                p.folderIds.contains(activeFolderObj.id) ||
+                    p.folder.equals(activeFolderObj.name, ignoreCase = true)
+            }
+            else -> eligible.filter { p ->
+                p.folderIds.contains(target) || p.folder.equals(target, ignoreCase = true)
+            }
         }
         folderFiltered.ifEmpty { eligible }.ifEmpty { photos }
     }
@@ -76,11 +96,13 @@ fun ScreensaverOverlay(
     // Randomise photo order on screensaver start and reshuffle cleanly at the end of each pass
     var shuffledPhotos by remember(basePhotos) { mutableStateOf(basePhotos.shuffled()) }
     var index by remember(basePhotos) { mutableIntStateOf(0) }
-    LaunchedEffect(basePhotos, profile.screensaverIntervalSeconds) {
-        if (basePhotos.size > 1) {
+    val slideStep = if (isCollageMode && shuffledPhotos.size >= 4) 4 else if (isCollageMode && shuffledPhotos.size >= 3) 3 else 1
+
+    LaunchedEffect(basePhotos, profile.screensaverIntervalSeconds, slideStep) {
+        if (basePhotos.size > slideStep) {
             while (true) {
                 delay(profile.screensaverIntervalSeconds.coerceAtLeast(5) * 1000L)
-                val nextIndex = index + 1
+                val nextIndex = index + slideStep
                 if (nextIndex >= shuffledPhotos.size) {
                     val lastId = shuffledPhotos.lastOrNull()?.id
                     var nextDeck = basePhotos.shuffled()
@@ -99,7 +121,7 @@ fun ScreensaverOverlay(
     val infiniteTransition = rememberInfiniteTransition(label = "kenBurns")
     val kenBurnsScale by infiniteTransition.animateFloat(
         initialValue = 1.0f,
-        targetValue = if (profile.screensaverKenBurns) 1.12f else 1.0f,
+        targetValue = if (profile.screensaverKenBurns) (if (isCollageMode) 1.06f else 1.12f) else 1.0f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 22_000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -108,6 +130,13 @@ fun ScreensaverOverlay(
     )
 
     val currentPhoto = if (shuffledPhotos.isNotEmpty()) shuffledPhotos[index % shuffledPhotos.size] else null
+    val currentCollageBatch = remember(shuffledPhotos, index, isCollageMode) {
+        if (!isCollageMode || shuffledPhotos.isEmpty()) emptyList()
+        else {
+            val count = minOf(4, shuffledPhotos.size)
+            List(count) { offset -> shuffledPhotos[(index + offset) % shuffledPhotos.size] }
+        }
+    }
     val (timeText, dateText) = rememberLiveClock(profile.use24HourClock)
 
     Box(
@@ -117,21 +146,70 @@ fun ScreensaverOverlay(
             .focusable()
             .clickable(onClick = onWake)
     ) {
-        if (currentPhoto != null) {
+        if (isCollageMode && currentCollageBatch.size >= 2) {
+            Crossfade(
+                targetState = currentCollageBatch,
+                animationSpec = tween(1400),
+                label = "collageCrossfade"
+            ) { batch ->
+                CollageScreensaverFrame(
+                    photos = batch,
+                    repo = repo,
+                    kenBurnsScale = kenBurnsScale
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Transparent, Color(0x80000000))
+                        )
+                    )
+            )
+        } else if (currentPhoto != null) {
             Crossfade(
                 targetState = currentPhoto,
                 animationSpec = tween(1600),
                 label = "photoCrossfade"
             ) { photo ->
                 val model: Any = repo.photoFile(photo.id) ?: photo.url
-                AsyncImage(
-                    model = model,
-                    contentDescription = photo.caption,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .scale(kenBurnsScale)
-                )
+                val isPortrait = photo.height > photo.width && photo.width > 0
+                if (isPortrait) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        AsyncImage(
+                            model = model,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .scale(1.15f)
+                                .blur(44.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0x66040710))
+                        )
+                        AsyncImage(
+                            model = model,
+                            contentDescription = photo.caption,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .scale(if (profile.screensaverKenBurns) 1.04f else 1f)
+                        )
+                    }
+                } else {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = photo.caption,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .scale(kenBurnsScale)
+                    )
+                }
             }
 
             Box(
@@ -192,7 +270,8 @@ fun ScreensaverOverlay(
                 )
             }
 
-            if (currentPhoto != null) {
+            // Disable photo caption text & location when Collage Mode is active
+            if (currentPhoto != null && !isCollageMode) {
                 Column {
                     val primaryMeta = currentPhoto.location.ifBlank { currentPhoto.caption }
                     if (primaryMeta.isNotBlank()) {
@@ -225,9 +304,26 @@ fun NowPlayingGlassCard(
     nowPlaying: NowPlayingInfo,
     style: NowPlayingStyle = NowPlayingStyle.COMPACT_PILL,
     palette: AceGlassPalette,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (style == NowPlayingStyle.HIDDEN) return
+
+    var isFocused by remember { mutableStateOf(false) }
+    val focusScale by animateFloatAsState(
+        targetValue = if (isFocused && onClick != null) 1.04f else 1f,
+        animationSpec = tween(160, easing = FastOutSlowInEasing),
+        label = "npCardScale"
+    )
+    val interactiveMod = if (onClick != null) {
+        modifier
+            .scale(focusScale)
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable()
+            .clickable(onClick = onClick)
+    } else {
+        modifier
+    }
 
     val eqTransition = rememberInfiniteTransition(label = "eq")
     val bar1 by eqTransition.animateFloat(
@@ -257,7 +353,16 @@ fun NowPlayingGlassCard(
         // 1) MINIMALIST TEXT — Zero box, whisper-thin single line with live equalizer
         NowPlayingStyle.MINIMAL_TEXT -> {
             Row(
-                modifier = modifier,
+                modifier = interactiveMod
+                    .then(
+                        if (isFocused && onClick != null) {
+                            Modifier
+                                .clip(RoundedCornerShape(50.dp))
+                                .background(Color(0x2AFFFFFF))
+                                .border(1.5.dp, palette.accent, RoundedCornerShape(50.dp))
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        } else Modifier
+                    ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -281,11 +386,11 @@ fun NowPlayingGlassCard(
         NowPlayingStyle.COMPACT_PILL -> {
             val shape = RoundedCornerShape(50.dp)
             Row(
-                modifier = modifier
+                modifier = interactiveMod
                     .widthIn(max = 360.dp)
                     .clip(shape)
-                    .background(Color(0x9E080D18))
-                    .border(1.dp, Color(0x2BFFFFFF), shape)
+                    .background(if (isFocused) Color(0xCC0D1628) else Color(0x9E080D18))
+                    .border(if (isFocused) 1.5.dp else 1.dp, if (isFocused) palette.accent else Color(0x2BFFFFFF), shape)
                     .padding(start = 7.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -340,11 +445,11 @@ fun NowPlayingGlassCard(
         NowPlayingStyle.FLOATING_CARD -> {
             val shape = RoundedCornerShape(20.dp)
             Row(
-                modifier = modifier
+                modifier = interactiveMod
                     .widthIn(min = 280.dp, max = 380.dp)
                     .clip(shape)
-                    .background(Color(0xB8090E1B))
-                    .border(1.dp, Color(0x2EFFFFFF), shape)
+                    .background(if (isFocused) Color(0xD90E1628) else Color(0xB8090E1B))
+                    .border(if (isFocused) 1.5.dp else 1.dp, if (isFocused) palette.accent else Color(0x2EFFFFFF), shape)
                     .padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -420,11 +525,11 @@ fun NowPlayingGlassCard(
         NowPlayingStyle.VINYL_ART -> {
             val shape = RoundedCornerShape(26.dp)
             Row(
-                modifier = modifier
+                modifier = interactiveMod
                     .widthIn(min = 360.dp, max = 500.dp)
                     .clip(shape)
-                    .background(Color(0xCC080D1A))
-                    .border(1.dp, Color(0x38FFFFFF), shape)
+                    .background(if (isFocused) Color(0xE60D1528) else Color(0xCC080D1A))
+                    .border(if (isFocused) 2.dp else 1.dp, if (isFocused) palette.accent else Color(0x38FFFFFF), shape)
                     .padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(18.dp)
