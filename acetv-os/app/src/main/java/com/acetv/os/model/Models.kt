@@ -124,6 +124,7 @@ data class UserProfile(
     val screensaverShowClock: Boolean = true,
     val nowPlayingStyle: NowPlayingStyle = NowPlayingStyle.COMPACT_PILL,
     val autoSlideshowOnMusic: Boolean = true,
+    val keepAceVisualsOnMusic: Boolean = true,
     val pinnedAppPackages: List<String> = emptyList(),
     val knownDeviceIps: List<String> = emptyList(),
     val appleCloud: AppleCloudConfig = AppleCloudConfig(),

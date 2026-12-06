@@ -53,6 +53,10 @@ class SonyAudioService(
     }
 
     suspend fun pollNowPlaying(): NowPlayingInfo = withContext(Dispatchers.IO) {
+        if (NativeAirPlayState.active) {
+            return@withContext NativeAirPlayState.nowPlaying
+        }
+
         val contentResp = postJson(
             "/sony/avContent",
             """{"method":"getPlayingContentInfo","id":1,"params":[{"output":""}],"version":"1.2"}"""

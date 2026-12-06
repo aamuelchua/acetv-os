@@ -1,10 +1,12 @@
 package com.acetv.os
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -37,6 +39,20 @@ class MainActivity : ComponentActivity() {
     private val latestNowPlaying = mutableStateOf(NowPlayingInfo())
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var activityResumed = false
+    private var musicDisplayGuardUntil = 0L
+    private val restoreMusicDisplayRunnable = Runnable {
+        if (!activityResumed && SystemClock.elapsedRealtime() < musicDisplayGuardUntil) {
+            val restoreIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            }
+            startActivity(restoreIntent)
+        }
+    }
     private val idleRunnable = Runnable { screensaverActive.value = true }
     private val sleepRunnable = Runnable {
         sleepTimerMinutes.intValue = 0
@@ -129,9 +145,31 @@ class MainActivity : ComponentActivity() {
                     setSleepTimer(next)
                 },
                 onWeatherUpdated = { latestWeather.value = it },
-                onNowPlayingUpdated = { latestNowPlaying.value = it }
+                onNowPlayingUpdated = { latestNowPlaying.value = it },
+                onMusicPlaybackStarted = { guardAceDisplayForMusic() }
             )
         }
+        handleAirPlayBridgeIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAirPlayBridgeIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activityResumed = true
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        if (SystemClock.elapsedRealtime() < musicDisplayGuardUntil) {
+            mainHandler.removeCallbacks(restoreMusicDisplayRunnable)
+            mainHandler.postDelayed(restoreMusicDisplayRunnable, 900L)
+        }
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -150,8 +188,32 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(idleRunnable)
         mainHandler.removeCallbacks(sleepRunnable)
+        mainHandler.removeCallbacks(restoreMusicDisplayRunnable)
         server?.stopWithMdns()
         super.onDestroy()
+    }
+
+    /**
+     * AirPlay on the HT-A9 briefly announces HDMI 3 as the active CEC source. Keep a
+     * small recovery window around playback start so ACE TV can reclaim only the
+     * picture. The speaker remains on its AirPlay input and continues owning audio.
+     */
+    private fun guardAceDisplayForMusic() {
+        musicDisplayGuardUntil = SystemClock.elapsedRealtime() + 12_000L
+        mainHandler.removeCallbacks(restoreMusicDisplayRunnable)
+        mainHandler.postDelayed(restoreMusicDisplayRunnable, 2_500L)
+    }
+
+    private fun handleAirPlayBridgeIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(
+                "native_airplay_active",
+                false
+            ) == true
+        ) {
+            latestNowPlaying.value = NativeAirPlayState.nowPlaying
+            screensaverActive.value = true
+            activeOverlay.value = ActiveOverlay.NONE
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

@@ -91,6 +91,7 @@ export interface UserProfile {
   screensaverShowClock: boolean;
   nowPlayingStyle?: NowPlayingStyle;
   autoSlideshowOnMusic?: boolean;
+  keepAceVisualsOnMusic?: boolean;
   pinnedAppPackages: string[];
   knownDeviceIps?: string[];
   appleCloud: AppleCloudConfig;

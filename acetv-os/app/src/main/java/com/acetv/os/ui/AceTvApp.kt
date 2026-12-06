@@ -72,7 +72,8 @@ fun AceTvApp(
     onSetOverlay: (ActiveOverlay) -> Unit,
     onCycleSleepTimer: () -> Unit,
     onWeatherUpdated: (WeatherData) -> Unit,
-    onNowPlayingUpdated: (NowPlayingInfo) -> Unit
+    onNowPlayingUpdated: (NowPlayingInfo) -> Unit,
+    onMusicPlaybackStarted: () -> Unit
 ) {
     val store by repo.store.collectAsState()
     val activeProfile = remember(store) { repo.activeProfile() }
@@ -182,13 +183,17 @@ fun AceTvApp(
             val info = sonyAudioService.pollNowPlaying()
             nowPlaying = info
             onNowPlayingUpdated(info)
-            if (info.isPlaying && !wasPlaying &&
-                activeProfile.autoSlideshowOnMusic &&
-                store.onboardingCompleted &&
-                activeOverlay == ActiveOverlay.NONE &&
-                !screensaverActive
-            ) {
-                onSetScreensaver(true)
+            if (info.isPlaying && !wasPlaying) {
+                if (activeProfile.keepAceVisualsOnMusic) {
+                    onMusicPlaybackStarted()
+                }
+                if (activeProfile.autoSlideshowOnMusic &&
+                    store.onboardingCompleted &&
+                    activeOverlay == ActiveOverlay.NONE &&
+                    !screensaverActive
+                ) {
+                    onSetScreensaver(true)
+                }
             }
             wasPlaying = info.isPlaying
             delay(2_000L)
