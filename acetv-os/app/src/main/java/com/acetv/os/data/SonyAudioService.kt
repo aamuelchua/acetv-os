@@ -54,7 +54,15 @@ class SonyAudioService(
 
     suspend fun pollNowPlaying(): NowPlayingInfo = withContext(Dispatchers.IO) {
         if (NativeAirPlayState.active) {
-            return@withContext NativeAirPlayState.nowPlaying
+            val native = NativeAirPlayState.nowPlaying
+            val publicArtwork = if (
+                native.artworkUrl.isBlank() && native.title.isNotBlank()
+            ) {
+                fetchArtworkUrl(native.artist, native.title)
+            } else {
+                native.artworkUrl
+            }
+            return@withContext native.copy(artworkUrl = publicArtwork)
         }
 
         val contentResp = postJson(
@@ -217,28 +225,79 @@ class SonyAudioService(
         val key = "${artist.lowercase()}|${title.lowercase()}"
         artworkCache[key]?.let { return it }
 
-        val query = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
-        if (query.isBlank()) return ""
+        val raw = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
+        val cleaned = cleanDownloadedTrackText(raw)
+        if (cleaned.isBlank()) return ""
 
-        val url = runCatching {
-            val enc = URLEncoder.encode(query, "UTF-8")
-            val req = Request.Builder()
-                .url("https://itunes.apple.com/search?term=$enc&media=music&entity=song&limit=1")
-                .get()
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use ""
-                val text = resp.body?.string().orEmpty()
-                val root = json.parseToJsonElement(text).jsonObject
-                val first = root["results"]?.jsonArray?.firstOrNull()?.jsonObject ?: return@use ""
-                val art100 = first["artworkUrl100"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                art100.replace("100x100bb", "600x600bb")
+        // Downloaded files often put artist, title and upload labels into one field.
+        // Try the complete text first, then progressively shorter leading phrases.
+        val words = cleaned.split(' ').filter { it.length > 1 }
+        val queries = buildList {
+            add(cleaned)
+            for (count in listOf(6, 5, 4, 3)) {
+                if (words.size > count) add(words.take(count).joinToString(" "))
             }
-        }.getOrDefault("")
+        }.distinct().take(5)
+
+        val sourceTokens = searchableTokens(cleaned)
+        var bestScore = 0
+        var bestArtwork = ""
+        for (query in queries) {
+            val results = searchItunes(query)
+            for (item in results) {
+                val track = item["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val resultArtist = item["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val album = item["collectionName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val trackTokens = searchableTokens(track)
+                if (trackTokens.isNotEmpty() && trackTokens.intersect(sourceTokens).isEmpty()) continue
+
+                val resultTokens = searchableTokens("$track $resultArtist $album")
+                val score = resultTokens.intersect(sourceTokens).size * 10 +
+                    trackTokens.intersect(sourceTokens).size * 8
+                if (score > bestScore) {
+                    val art100 = item["artworkUrl100"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (art100.isNotBlank()) {
+                        bestScore = score
+                        bestArtwork = art100.replace("100x100bb", "600x600bb")
+                    }
+                }
+            }
+            if (bestScore >= 28) break
+        }
+
+        val url = bestArtwork
 
         artworkCache[key] = url
         return url
     }
+
+    private fun searchItunes(query: String): List<JsonObject> = runCatching {
+        val enc = URLEncoder.encode(query, "UTF-8")
+        val req = Request.Builder()
+            .url("https://itunes.apple.com/search?term=$enc&media=music&entity=song&limit=8")
+            .get()
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@use emptyList()
+            val root = json.parseToJsonElement(resp.body?.string().orEmpty()).jsonObject
+            root["results"]?.jsonArray?.mapNotNull { it as? JsonObject }.orEmpty()
+        }
+    }.getOrDefault(emptyList())
+
+    private fun cleanDownloadedTrackText(value: String): String = value
+        .replace(Regex("(?i)\\.(mp3|m4a|aac|flac|wav|ogg)$"), "")
+        .replace('_', ' ')
+        .replace(Regex("(?i)\\b(official\\s*(music\\s*)?(video|audio)|lyrics?|lyric\\s*video|visualizer|music\\s*video|hd|4k)\\b"), " ")
+        .replace(Regex("[\\[\\]{}()]"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim(' ', '-', '–', '—')
+
+    private fun searchableTokens(value: String): Set<String> = value
+        .lowercase()
+        .replace(Regex("[^a-z0-9]+"), " ")
+        .split(' ')
+        .filter { it.length > 2 && it !in ARTWORK_STOP_WORDS }
+        .toSet()
 
     private fun friendlySource(raw: String): String {
         val lower = raw.lowercase()
@@ -251,5 +310,12 @@ class SonyAudioService(
             lower.contains("extinput:tv") -> "TV eARC"
             else -> "Home Speaker"
         }
+    }
+
+    companion object {
+        private val ARTWORK_STOP_WORDS = setOf(
+            "the", "and", "with", "feat", "featuring", "from", "official",
+            "video", "audio", "music", "lyrics", "live", "version", "remix"
+        )
     }
 }

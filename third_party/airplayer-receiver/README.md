@@ -68,9 +68,22 @@ The upstream Android wrapper used linear interpolation across 144 dB, which
 mapped AirPlay's normal -30 dB minimum to approximately 79% gain and made the
 sender volume control appear ineffective.
 
+Extend `DacpController` with a local-network artwork request to
+`/ctrl-int/1/nowplayingartwork?mw=600&mh=600&session-id=`, authenticated with the current
+`Active-Remote` value. `AirPlayService` sends the returned JPEG/PNG bytes
+through its existing `onCoverArt` callback and refreshes the media session.
+This supplies artwork when a sender provides text metadata over RAOP but omits
+the embedded artwork payload, without disclosing listening data to an external
+search provider.
+
+Before every decoded PCM write, check `AudioTrack.playState` and call `play()`
+when necessary. Sony may destroy and recreate the HDMI/eARC output underneath
+an active stream; without this recovery the AirPlay session and metadata remain
+active while Android leaves the replacement track paused and silent.
+
 Build with Java 21 using `./gradlew :app:assembleDebug`. The installed prototype
 APK SHA-256 is
-`af515560f243e8f793b09d35342a691144c5a5312a01277e22e557de18de60c6`.
+`5ac66174e924424bcc88f86f06b72dc79783384e2bc8095476e1ea6afe215ae7`.
 
 The full GPL-3.0 license is available in the upstream repository at the commit
 above. Any distribution of the receiver or a combined derivative must comply
