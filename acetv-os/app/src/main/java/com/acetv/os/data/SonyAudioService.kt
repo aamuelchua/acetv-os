@@ -35,6 +35,9 @@ class SonyAudioService(
     private val json = Json { ignoreUnknownKeys = true }
     private val jsonMedia = "application/json; charset=utf-8".toMediaType()
     private val artworkCache = ConcurrentHashMap<String, String>()
+    private val artworkMissUntil = ConcurrentHashMap<String, Long>()
+    @Volatile
+    private var lastHostResolveMs: Long = 0L
 
     @Volatile
     private var resolvedIp: String = defaultHost
@@ -53,22 +56,17 @@ class SonyAudioService(
     }
 
     suspend fun pollNowPlaying(): NowPlayingInfo = withContext(Dispatchers.IO) {
-        if (NativeAirPlayState.active) {
-            val native = NativeAirPlayState.nowPlaying
-            val publicArtwork = if (
-                native.artworkUrl.isBlank() && native.title.isNotBlank()
-            ) {
-                fetchArtworkUrl(native.artist, native.title)
-            } else {
-                native.artworkUrl
-            }
-            return@withContext native.copy(artworkUrl = publicArtwork)
-        }
-
         val contentResp = postJson(
             "/sony/avContent",
             """{"method":"getPlayingContentInfo","id":1,"params":[{"output":""}],"version":"1.2"}"""
-        ) ?: return@withContext NowPlayingInfo(speakerConnected = false)
+        ) ?: run {
+            val now = System.currentTimeMillis()
+            if (now - lastHostResolveMs > 30_000L) {
+                lastHostResolveMs = now
+                resolveSpeakerHost()
+            }
+            return@withContext NowPlayingInfo(speakerConnected = false)
+        }
 
         val volResp = postJson(
             "/sony/audio",
@@ -101,7 +99,11 @@ class SonyAudioService(
         val title = item["title"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
         val artist = item["artist"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
         val album = item["albumName"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
-        val rawArtwork = item["contentUrl"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val rawArtwork = listOf("contentUrl", "imageUrl", "thumbnailUrl", "artworkUrl", "iconUrl")
+            .firstNotNullOfOrNull { key ->
+                item[key]?.jsonPrimitive?.contentOrNull?.trim()
+                    ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            }.orEmpty()
         val durationSec = parseSeconds(item["durationMsec"], isMsec = true)
             .takeIf { it > 0 }
             ?: parseSeconds(item["durationSec"], isMsec = false)
@@ -126,8 +128,8 @@ class SonyAudioService(
 
         val sourceLabel = friendlySource(source.ifBlank { uri })
         val artworkUrl = when {
-            rawArtwork.startsWith("http://") || rawArtwork.startsWith("https://") -> rawArtwork
-            isActiveMusic && title.isNotBlank() -> fetchArtworkUrl(artist, title)
+            rawArtwork.isNotBlank() -> rawArtwork
+            isActiveMusic && title.isNotBlank() -> fetchArtworkUrl(artist, title, album)
             else -> ""
         }
 
@@ -221,25 +223,34 @@ class SonyAudioService(
         }.getOrNull()
     }
 
-    private fun fetchArtworkUrl(artist: String, title: String): String {
-        val key = "${artist.lowercase()}|${title.lowercase()}"
+    private fun fetchArtworkUrl(artist: String, title: String, album: String = ""): String {
+        val key = "${artist.lowercase()}|${title.lowercase()}|${album.lowercase()}"
         artworkCache[key]?.let { return it }
+        val now = System.currentTimeMillis()
+        val missUntil = artworkMissUntil[key]
+        if (missUntil != null && now < missUntil) return ""
 
         val raw = listOf(artist, title).filter { it.isNotBlank() }.joinToString(" ")
         val cleaned = cleanDownloadedTrackText(raw)
         if (cleaned.isBlank()) return ""
 
+        val cleanedTitle = cleanDownloadedTrackText(title)
+        val cleanedAlbum = cleanDownloadedTrackText(album)
+
         // Downloaded files often put artist, title and upload labels into one field.
-        // Try the complete text first, then progressively shorter leading phrases.
+        // Try the complete text first, then progressively shorter leading phrases and album fallback.
         val words = cleaned.split(' ').filter { it.length > 1 }
         val queries = buildList {
             add(cleaned)
+            if (cleanedAlbum.isNotBlank() && cleanedTitle.isNotBlank()) {
+                add("$cleanedTitle $cleanedAlbum")
+            }
             for (count in listOf(6, 5, 4, 3)) {
                 if (words.size > count) add(words.take(count).joinToString(" "))
             }
         }.distinct().take(5)
 
-        val sourceTokens = searchableTokens(cleaned)
+        val sourceTokens = searchableTokens("$cleaned $cleanedAlbum")
         var bestScore = 0
         var bestArtwork = ""
         for (query in queries) {
@@ -247,11 +258,11 @@ class SonyAudioService(
             for (item in results) {
                 val track = item["trackName"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val resultArtist = item["artistName"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val album = item["collectionName"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val resultAlbum = item["collectionName"]?.jsonPrimitive?.contentOrNull.orEmpty()
                 val trackTokens = searchableTokens(track)
                 if (trackTokens.isNotEmpty() && trackTokens.intersect(sourceTokens).isEmpty()) continue
 
-                val resultTokens = searchableTokens("$track $resultArtist $album")
+                val resultTokens = searchableTokens("$track $resultArtist $resultAlbum")
                 val score = resultTokens.intersect(sourceTokens).size * 10 +
                     trackTokens.intersect(sourceTokens).size * 8
                 if (score > bestScore) {
@@ -265,10 +276,13 @@ class SonyAudioService(
             if (bestScore >= 28) break
         }
 
-        val url = bestArtwork
-
-        artworkCache[key] = url
-        return url
+        if (bestArtwork.isNotBlank()) {
+            artworkCache[key] = bestArtwork
+            artworkMissUntil.remove(key)
+        } else {
+            artworkMissUntil[key] = now + 30_000L
+        }
+        return bestArtwork
     }
 
     private fun searchItunes(query: String): List<JsonObject> = runCatching {

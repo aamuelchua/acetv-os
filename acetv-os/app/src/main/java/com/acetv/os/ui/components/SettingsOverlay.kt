@@ -388,14 +388,6 @@ fun SettingsOverlay(
                                 )
 
                                 SettingsActionRow(
-                                    title = "Keep ACE Visuals on Music",
-                                    value = if (profile.keepAceVisualsOnMusic) "On" else "Off",
-                                    onClick = {
-                                        onUpdateProfile(profile.copy(keepAceVisualsOnMusic = !profile.keepAceVisualsOnMusic))
-                                    }
-                                )
-
-                                SettingsActionRow(
                                     title = "Preview Screensaver Now",
                                     value = "Start",
                                     onClick = onStartScreensaver

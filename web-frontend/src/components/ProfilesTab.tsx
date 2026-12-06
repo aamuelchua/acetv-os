@@ -669,7 +669,6 @@ export const ProfilesTab: React.FC<Props> = ({
               { key: 'screensaverKenBurns', label: 'Screensaver Motion', fallback: true },
               { key: 'screensaverShowClock', label: 'Clock on Screensaver', fallback: true },
               { key: 'autoSlideshowOnMusic', label: 'Auto-Slideshow on Music', fallback: true },
-              { key: 'keepAceVisualsOnMusic', label: 'Keep ACE Visuals on Music', fallback: true },
             ].map(({ key, label, fallback }) => {
               const raw = (draft as any)[key];
               const val = raw === undefined ? fallback : Boolean(raw);

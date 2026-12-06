@@ -72,8 +72,7 @@ fun AceTvApp(
     onSetOverlay: (ActiveOverlay) -> Unit,
     onCycleSleepTimer: () -> Unit,
     onWeatherUpdated: (WeatherData) -> Unit,
-    onNowPlayingUpdated: (NowPlayingInfo) -> Unit,
-    onMusicPlaybackStarted: () -> Unit
+    onNowPlayingUpdated: (NowPlayingInfo) -> Unit
 ) {
     val store by repo.store.collectAsState()
     val activeProfile = remember(store) { repo.activeProfile() }
@@ -184,9 +183,6 @@ fun AceTvApp(
             nowPlaying = info
             onNowPlayingUpdated(info)
             if (info.isPlaying && !wasPlaying) {
-                if (activeProfile.keepAceVisualsOnMusic) {
-                    onMusicPlaybackStarted()
-                }
                 if (activeProfile.autoSlideshowOnMusic &&
                     store.onboardingCompleted &&
                     activeOverlay == ActiveOverlay.NONE &&
