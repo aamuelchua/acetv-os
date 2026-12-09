@@ -191,6 +191,16 @@ class CompanionServer(
                     jsonResp(json.encodeToString(fresh))
                 }
 
+                // Configure Built-in AirPlay Home Speaker mode
+                uri == "/api/settings/airplay" && method == Method.POST -> {
+                    val obj = json.parseToJsonElement(readBody(session)).jsonObject
+                    val enabled = obj["enabled"]?.jsonPrimitive?.content?.toBooleanStrictOrNull()
+                    val name = obj["name"]?.jsonPrimitive?.content
+                    repo.setAirPlaySpeakerConfig(enabled = enabled, name = name)
+                    val st = repo.store.value
+                    jsonResp("""{"ok":true,"airPlaySpeakerEnabled":${st.airPlaySpeakerEnabled},"airPlaySpeakerName":${json.encodeToString(st.airPlaySpeakerName)}}""")
+                }
+
                 // Save Profile
                 uri == "/api/profiles" && method == Method.POST -> {
                     val body = readBody(session)

@@ -25,7 +25,8 @@ import java.util.concurrent.TimeUnit
  */
 class SonyAudioService(
     private val defaultHost: String = "192.168.53.125",
-    private val port: Int = 10000
+    private val port: Int = 10000,
+    private val localAirPlayProvider: () -> NowPlayingInfo? = { null }
 ) {
     private val client = OkHttpClient.Builder()
         .connectTimeout(2, TimeUnit.SECONDS)
@@ -56,6 +57,16 @@ class SonyAudioService(
     }
 
     suspend fun pollNowPlaying(): NowPlayingInfo = withContext(Dispatchers.IO) {
+        val localAirPlay = localAirPlayProvider()
+        if (localAirPlay != null && (localAirPlay.isPlaying || localAirPlay.isPaused)) {
+            val enrichedArtwork = if (localAirPlay.artworkUrl.isBlank() && localAirPlay.title.isNotBlank()) {
+                fetchArtworkUrl(localAirPlay.artist, localAirPlay.title, localAirPlay.album)
+            } else {
+                localAirPlay.artworkUrl
+            }
+            return@withContext localAirPlay.copy(artworkUrl = enrichedArtwork)
+        }
+
         val contentResp = postJson(
             "/sony/avContent",
             """{"method":"getPlayingContentInfo","id":1,"params":[{"output":""}],"version":"1.2"}"""

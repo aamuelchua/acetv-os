@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.acetv.os.airplay.AirPlaySpeakerReceiver
 import com.acetv.os.data.*
 import com.acetv.os.model.NowPlayingInfo
 import com.acetv.os.model.TvStatus
@@ -27,6 +28,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var weatherService: WeatherService
     private lateinit var appleCloudService: AppleCloudService
     private lateinit var systemService: TvSystemService
+    private lateinit var airPlaySpeakerReceiver: AirPlaySpeakerReceiver
     private lateinit var sonyAudioService: SonyAudioService
     private var server: CompanionServer? = null
 
@@ -52,7 +54,14 @@ class MainActivity : ComponentActivity() {
         weatherService = WeatherService()
         appleCloudService = AppleCloudService()
         systemService = TvSystemService(applicationContext)
-        sonyAudioService = SonyAudioService()
+        airPlaySpeakerReceiver = AirPlaySpeakerReceiver(applicationContext)
+        sonyAudioService = SonyAudioService(
+            localAirPlayProvider = { airPlaySpeakerReceiver.nowPlaying.value }
+        )
+        airPlaySpeakerReceiver.reconfigure(
+            enabled = repo.store.value.airPlaySpeakerEnabled,
+            speakerName = repo.store.value.airPlaySpeakerName
+        )
 
         val intentHostOverride = intent?.getStringExtra("companion_host").orEmpty().trim()
         if (intentHostOverride.isNotEmpty()) {
@@ -88,7 +97,9 @@ class MainActivity : ComponentActivity() {
                     weatherSummary = w.conditionText,
                     weatherTemp = "${w.currentTemp}°${w.unit}",
                     onboardingCompleted = repo.store.value.onboardingCompleted,
-                    onboardingStep = repo.store.value.onboardingStep
+                    onboardingStep = repo.store.value.onboardingStep,
+                    airPlaySpeakerEnabled = repo.store.value.airPlaySpeakerEnabled,
+                    airPlaySpeakerName = repo.store.value.airPlaySpeakerName
                 )
             },
             onRemoteCommand = { cmd, value ->
@@ -106,6 +117,7 @@ class MainActivity : ComponentActivity() {
                 appleCloudService = appleCloudService,
                 systemService = systemService,
                 sonyAudioService = sonyAudioService,
+                airPlaySpeakerReceiver = airPlaySpeakerReceiver,
                 companionUrl = companionUrl,
                 screensaverActive = screensaverActive.value,
                 sleepTimerMinutes = sleepTimerMinutes.intValue,
@@ -150,6 +162,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         mainHandler.removeCallbacks(idleRunnable)
         mainHandler.removeCallbacks(sleepRunnable)
+        airPlaySpeakerReceiver.stop()
         server?.stopWithMdns()
         super.onDestroy()
     }

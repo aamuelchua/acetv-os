@@ -35,6 +35,7 @@ import kotlinx.coroutines.delay
 private enum class SettingsSection(val label: String, val icon: ImageVector) {
     APPEARANCE("Appearance", Icons.Outlined.Palette),
     SCREENSAVER("Screensaver", Icons.Outlined.AutoAwesome),
+    AIRPLAY_SPEAKER("AirPlay Speaker", Icons.Outlined.Speaker),
     COMPANION("Companion & Pairing", Icons.Outlined.QrCode2),
     APPLE_CLOUD("Apple iCloud", Icons.Outlined.Cloud),
     ABOUT("System & About", Icons.Outlined.Info)
@@ -53,6 +54,11 @@ fun SettingsOverlay(
     eventsCount: Int,
     remindersCount: Int,
     contactsCount: Int,
+    airPlaySpeakerEnabled: Boolean,
+    airPlaySpeakerName: String,
+    airPlaySpeakerStatus: String,
+    onToggleAirPlaySpeaker: () -> Unit,
+    onCycleAirPlaySpeakerName: () -> Unit,
     onUpdateProfile: (UserProfile) -> Unit,
     onStartScreensaver: () -> Unit,
     onSyncApple: () -> Unit,
@@ -391,6 +397,32 @@ fun SettingsOverlay(
                                     title = "Preview Screensaver Now",
                                     value = "Start",
                                     onClick = onStartScreensaver
+                                )
+                            }
+
+                            SettingsSection.AIRPLAY_SPEAKER -> {
+                                SettingsSectionTitle("AirPlay Home Speaker")
+
+                                SettingsActionRow(
+                                    title = "Appear as Home Speaker",
+                                    value = if (airPlaySpeakerEnabled) "On" else "Off",
+                                    onClick = onToggleAirPlaySpeaker
+                                )
+
+                                SettingsActionRow(
+                                    title = "Speaker Name",
+                                    value = airPlaySpeakerName,
+                                    onClick = onCycleAirPlaySpeakerName
+                                )
+
+                                SettingsInfoRow("Receiver Status", airPlaySpeakerStatus)
+                                SettingsInfoRow("Supported Senders", "iPhone, iPad & Mac (AirPlay Audio)")
+
+                                Text(
+                                    text = "When enabled, ACE TV OS advertises itself on your local Wi-Fi as an AirPlay Home Speaker. Audio routes through your TV and eARC speakers while ACE TV stays on screen with live track info and album artwork.",
+                                    color = Color(0x99FFFFFF),
+                                    fontSize = 15.sp,
+                                    modifier = Modifier.padding(top = 6.dp)
                                 )
                             }
 

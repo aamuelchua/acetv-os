@@ -256,6 +256,8 @@ data class TvStatus(
     val weatherTemp: String,
     val onboardingCompleted: Boolean = false,
     val onboardingStep: Int = 0,
+    val airPlaySpeakerEnabled: Boolean = false,
+    val airPlaySpeakerName: String = "ACE Home Speaker",
     val appVersion: String = "1.1.0"
 )
 
@@ -273,6 +275,8 @@ data class PersistedStore(
     val onboardingCompleted: Boolean = false,
     val onboardingStep: Int = 0,
     val companionHostOverride: String = "",
+    val airPlaySpeakerEnabled: Boolean = false,
+    val airPlaySpeakerName: String = "ACE Home Speaker",
     val profiles: List<UserProfile> = emptyList(),
     val photos: List<PhotoItem> = emptyList(),
     val photoFolders: List<PhotoFolder> = emptyList(),

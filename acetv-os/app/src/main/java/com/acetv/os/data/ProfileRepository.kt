@@ -842,4 +842,16 @@ class ProfileRepository(private val context: Context) {
             )
         )
     }
+
+    fun setAirPlaySpeakerConfig(enabled: Boolean? = null, name: String? = null) {
+        val cur = _store.value
+        val nextEnabled = enabled ?: cur.airPlaySpeakerEnabled
+        val nextName = name?.trim()?.takeIf { it.isNotBlank() } ?: cur.airPlaySpeakerName
+        persist(
+            cur.copy(
+                airPlaySpeakerEnabled = nextEnabled,
+                airPlaySpeakerName = nextName
+            )
+        )
+    }
 }

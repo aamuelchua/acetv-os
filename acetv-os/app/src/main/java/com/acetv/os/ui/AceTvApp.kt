@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.acetv.os.airplay.AirPlaySpeakerReceiver
 import com.acetv.os.data.*
 import com.acetv.os.model.*
 import com.acetv.os.ui.components.*
@@ -63,6 +64,7 @@ fun AceTvApp(
     appleCloudService: AppleCloudService,
     systemService: TvSystemService,
     sonyAudioService: SonyAudioService,
+    airPlaySpeakerReceiver: AirPlaySpeakerReceiver,
     companionUrl: String,
     screensaverActive: Boolean,
     sleepTimerMinutes: Int,
@@ -75,7 +77,16 @@ fun AceTvApp(
     onNowPlayingUpdated: (NowPlayingInfo) -> Unit
 ) {
     val store by repo.store.collectAsState()
+    val airPlaySpeakerStatus by airPlaySpeakerReceiver.statusText.collectAsState()
+    val localAirPlayNowPlaying by airPlaySpeakerReceiver.nowPlaying.collectAsState()
     val activeProfile = remember(store) { repo.activeProfile() }
+
+    LaunchedEffect(store.airPlaySpeakerEnabled, store.airPlaySpeakerName) {
+        airPlaySpeakerReceiver.reconfigure(
+            enabled = store.airPlaySpeakerEnabled,
+            speakerName = store.airPlaySpeakerName
+        )
+    }
     val profilePhotos = remember(store, activeProfile.id) { repo.photosForProfile(activeProfile.id) }
     val profileFolders = remember(store, activeProfile.id) { repo.foldersForProfile(activeProfile.id) }
     val profileEvents = remember(store, activeProfile.id) { repo.eventsForProfile(activeProfile.id) }
@@ -100,6 +111,26 @@ fun AceTvApp(
     LaunchedEffect(externalNowPlaying) {
         if (externalNowPlaying.updatedAtMs > nowPlaying.updatedAtMs) {
             nowPlaying = externalNowPlaying
+        }
+    }
+    LaunchedEffect(localAirPlayNowPlaying) {
+        if (localAirPlayNowPlaying.isPlaying || localAirPlayNowPlaying.isPaused) {
+            val wasPlaying = nowPlaying.isPlaying
+            val enriched = if (localAirPlayNowPlaying.artworkUrl.isBlank() && localAirPlayNowPlaying.title.isNotBlank()) {
+                sonyAudioService.pollNowPlaying()
+            } else {
+                localAirPlayNowPlaying
+            }
+            nowPlaying = enriched
+            onNowPlayingUpdated(enriched)
+            if (enriched.isPlaying && !wasPlaying &&
+                activeProfile.autoSlideshowOnMusic &&
+                store.onboardingCompleted &&
+                activeOverlay == ActiveOverlay.NONE &&
+                !screensaverActive
+            ) {
+                onSetScreensaver(true)
+            }
         }
     }
     val installedApps = remember { systemService.getInstalledApps() }
@@ -619,6 +650,18 @@ fun AceTvApp(
                 eventsCount = profileEvents.size,
                 remindersCount = profileReminders.size,
                 contactsCount = profileContacts.size,
+                airPlaySpeakerEnabled = store.airPlaySpeakerEnabled,
+                airPlaySpeakerName = store.airPlaySpeakerName,
+                airPlaySpeakerStatus = airPlaySpeakerStatus,
+                onToggleAirPlaySpeaker = {
+                    repo.setAirPlaySpeakerConfig(enabled = !store.airPlaySpeakerEnabled)
+                },
+                onCycleAirPlaySpeakerName = {
+                    val presets = AirPlaySpeakerReceiver.SPEAKER_NAME_PRESETS
+                    val idx = presets.indexOfFirst { it.equals(store.airPlaySpeakerName, ignoreCase = true) }
+                    val next = presets[(idx + 1) % presets.size]
+                    repo.setAirPlaySpeakerConfig(name = next)
+                },
                 onUpdateProfile = { repo.saveProfile(it) },
                 onStartScreensaver = {
                     onSetOverlay(ActiveOverlay.NONE)
